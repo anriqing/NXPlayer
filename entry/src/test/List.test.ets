@@ -1,5 +1,5 @@
-import localUnitTest from './LocalUnit.test';
+import smokeTest from './FileType.smoke.test';
 
 export default function testsuite() {
-  localUnitTest();
+  smokeTest();
 }

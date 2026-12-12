@@ -1,0 +1,105 @@
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { Source, MediaItem } from '../../model/Types';
+import { MediaSource, PlaybackTarget, TargetKind } from './MediaSource';
+import { FileType } from '../../utils/FileType';
+import { naturalCompare } from '../../utils/NaturalCompare';
+
+export class LocalSource implements MediaSource {
+  private source: Source;
+  private openFds: Map<string, number> = new Map();
+
+  constructor(source: Source) {
+    this.source = source;
+  }
+
+  private uriOf(path: string): string {
+    const root = this.source.localRootUri;
+    if (root === undefined) {
+      throw new Error('Local source missing root uri');
+    }
+    if (path === '') {
+      return root;
+    }
+    return root.endsWith('/') ? `${root}${path}` : `${root}/${path}`;
+  }
+
+  async list(path: string): Promise<MediaItem[]> {
+    const dirUri = this.uriOf(path);
+    // Omit ListFileOptions: recursion defaults to false, which is the behavior
+    // we need and is guaranteed stable across API levels.
+    const names = fs.listFileSync(dirUri);
+    const items: MediaItem[] = [];
+    for (const name of names) {
+      const childUri = this.uriOf(path === '' ? name : `${path}/${name}`);
+      try {
+        const st = fs.statSync(childUri);
+        const isDir = st.isDirectory();
+        if (!isDir && !FileType.isVideo(name)) {
+          continue;
+        }
+        items.push({
+          sourceId: this.source.id,
+          path: path === '' ? name : `${path}/${name}`,
+          name: name,
+          size: st.size,
+          isDir: isDir,
+          mtime: st.mtime * 1000,
+          playable: isDir ? false : FileType.isPlayable(name)
+        });
+      } catch (e) {
+        continue;
+      }
+    }
+    items.sort((a, b) => {
+      if (a.isDir !== b.isDir) {
+        return a.isDir ? -1 : 1;
+      }
+      return naturalCompare(a.name, b.name);
+    });
+    return items;
+  }
+
+  async stat(path: string): Promise<MediaItem> {
+    const uri = this.uriOf(path);
+    const st = fs.statSync(uri);
+    const name = path.substring(path.lastIndexOf('/') + 1);
+    return {
+      sourceId: this.source.id,
+      path: path,
+      name: name,
+      size: st.size,
+      isDir: st.isDirectory(),
+      mtime: st.mtime * 1000,
+      playable: st.isDirectory() ? false : FileType.isPlayable(name)
+    };
+  }
+
+  async openForPlayback(path: string): Promise<PlaybackTarget> {
+    const fd = fs.openSync(this.uriOf(path), fs.OpenMode.READ_ONLY).fd;
+    this.openFds.set(path, fd);
+    return {
+      kind: TargetKind.FD,
+      fd: fd,
+      url: '',
+      sourceId: this.source.id,
+      path: path,
+      fileId: ''
+    };
+  }
+
+  async releasePlayback(target: PlaybackTarget): Promise<void> {
+    const fd = this.openFds.get(target.path);
+    if (fd !== undefined) {
+      fs.closeSync(fd);
+      this.openFds.delete(target.path);
+    }
+  }
+
+  async openForFrame(path: string): Promise<PlaybackTarget> {
+    return await this.openForPlayback(path);
+  }
+
+  async releaseFrame(target: PlaybackTarget): Promise<void> {
+    await this.releasePlayback(target);
+  }
+}

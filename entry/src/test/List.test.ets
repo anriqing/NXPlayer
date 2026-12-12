@@ -4,6 +4,7 @@ import timeFormatTest from './TimeFormat.test';
 import naturalCompareTest from './NaturalCompare.test';
 import rangeParserTest from './RangeParser.test';
 import readAheadCacheTest from './ReadAheadCache.test';
+import pathJoinTest from './PathJoin.test';
 
 export default function testsuite() {
   smokeTest();
@@ -12,4 +13,5 @@ export default function testsuite() {
   naturalCompareTest();
   rangeParserTest();
   readAheadCacheTest();
+  pathJoinTest();
 }

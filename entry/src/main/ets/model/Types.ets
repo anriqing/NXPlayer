@@ -20,3 +20,47 @@ export interface Source {
   baselineDone: boolean;
   baselineAt?: number;
 }
+
+export interface MediaItem {
+  sourceId: string;
+  path: string;
+  name: string;
+  size: number;
+  isDir: boolean;
+  mtime?: number;
+  playable: boolean;
+  durationMs?: number;
+  coverPath?: string;
+}
+
+export interface RecentEntry {
+  key: string;
+  sourceId: string;
+  path: string;
+  name: string;
+  size: number;
+  firstSeen: number;
+  lastSeen: number;
+  modified?: number;
+  durationMs?: number;
+  missing?: boolean;
+  hidden?: boolean;
+}
+
+export interface CoverMeta {
+  coverPath: string;
+  coverTimeMs: number;
+  origin: 'auto' | 'frame';
+  updatedAt: number;
+}
+
+export interface ProgressRecord {
+  positionMs: number;
+  durationMs: number;
+  updatedAt: number;
+}
+
+export interface ScanResult {
+  entries: MediaItem[];
+  truncated: boolean;
+}

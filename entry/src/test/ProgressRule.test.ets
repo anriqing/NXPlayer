@@ -12,5 +12,14 @@ export default function progressRuleTest() {
     it('nearEnd', 0, () => {
       expect(shouldResume(590000, 600000)).assertFalse();
     });
+    it('exactlyMinPosition', 0, () => {
+      expect(shouldResume(10000, 600000)).assertTrue();
+    });
+    it('exactlyEndMargin', 0, () => {
+      expect(shouldResume(570000, 600000)).assertTrue();
+    });
+    it('zeroDuration', 0, () => {
+      expect(shouldResume(30000, 0)).assertFalse();
+    });
   });
 }

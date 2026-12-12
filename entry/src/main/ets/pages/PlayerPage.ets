@@ -6,6 +6,8 @@ import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { SmbCredential } from '../service/smb/SmbClient';
 import { PlayerControls } from '../components/PlayerControls';
 import { ProgressStore, shouldResume } from '../service/play/ProgressStore';
+import { Limits } from '../common/Constants';
+import { TimeFormat } from '../utils/TimeFormat';
 
 // Full-screen playback page. Owns the PlayerEngine plus the source stream it
 // opened; on disappear the engine is released first, then the source stream is
@@ -28,6 +30,8 @@ export struct PlayerPage {
   private progressKey: string = '';
   private lastSavedMs: number = -1;
   private pendingSeekMs: number = -1;
+  private resumeSeekPending: boolean = false;
+  private lastDiskSaveAt: number = 0;
   private xController: XComponentController = new XComponentController();
 
   async aboutToAppear(): Promise<void> {
@@ -50,15 +54,22 @@ export struct PlayerPage {
         return;
       }
       // Identify the file by size too, so a replaced file never resumes at a
-      // stale offset. stat() is cheap (one metadata round trip).
-      const info = await mediaSource.stat(this.params.path);
-      if (this.disposed) {
-        return;
-      }
-      this.progressKey = await ProgressStore.keyOf(this.params.sourceId, this.params.path, info.size);
-      const saved = AppContext.progressStore.get(this.progressKey);
-      if (saved !== undefined && shouldResume(saved.positionMs, saved.durationMs)) {
-        this.pendingSeekMs = saved.positionMs;
+      // stale offset. stat() is cheap (one metadata round trip), but resume is
+      // best-effort: if it fails, play without a resume point rather than
+      // failing the whole open.
+      try {
+        const info = await mediaSource.stat(this.params.path);
+        if (this.disposed) {
+          return;
+        }
+        this.progressKey = await ProgressStore.keyOf(this.params.sourceId, this.params.path, info.size);
+        const saved = AppContext.progressStore.get(this.progressKey);
+        if (saved !== undefined && shouldResume(saved.positionMs, saved.durationMs)) {
+          this.pendingSeekMs = saved.positionMs;
+        }
+      } catch (statErr) {
+        this.progressKey = '';
+        console.warn(`读取文件信息失败: ${(statErr as Error).message}`);
       }
       const target = await mediaSource.openForPlayback(this.params.path);
       if (this.disposed) {
@@ -71,12 +82,9 @@ export struct PlayerPage {
           if (state === 'prepared') {
             this.durationMs = this.engine.duration();
             if (this.pendingSeekMs > 0) {
-              this.engine.seek(this.pendingSeekMs);
-              this.positionMs = this.pendingSeekMs;
-              this.getUIContext().getPromptAction().showToast({
-                message: `从 ${this.format(this.pendingSeekMs)} 继续播放`
+              this.applyResumeSeek(this.pendingSeekMs).catch((err: Error) => {
+                console.warn(`续播失败: ${err.message}`);
               });
-              this.pendingSeekMs = -1;
             }
           } else if (state === 'playing') {
             this.playing = true;
@@ -105,7 +113,7 @@ export struct PlayerPage {
         if (this.engine.duration() > 0) {
           this.durationMs = this.engine.duration();
         }
-        this.saveProgress();
+        this.saveProgress(false);
       }, 500);
     } catch (e) {
       if (!this.disposed) {
@@ -126,8 +134,9 @@ export struct PlayerPage {
 
   aboutToDisappear(): void {
     // Save while the engine is still alive, before the release below. After
-    // `disposed` is set no further progress is written.
-    this.saveProgress();
+    // `disposed` is set no further progress is written. Forced so the final
+    // position always reaches disk regardless of the throttle window.
+    this.saveProgress(true);
     this.disposed = true;
     if (this.timer >= 0) {
       clearInterval(this.timer);
@@ -152,18 +161,35 @@ export struct PlayerPage {
     this.positionMs = next;
   }
 
-  private format(ms: number): string {
-    const total = Math.floor(ms / 1000);
-    const m = Math.floor(total / 60);
-    const s = total % 60;
-    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  // Seeks to the stored position once the player is prepared. Until the seek
+  // resolves, saveProgress() must not persist: AVPlayer still reports the old
+  // position, which would overwrite the resume point with 0.
+  private async applyResumeSeek(ms: number): Promise<void> {
+    this.resumeSeekPending = true;
+    try {
+      await this.engine.seek(ms);
+    } catch (err) {
+      console.warn(`续播跳转失败: ${(err as Error).message}`);
+    }
+    if (this.disposed) {
+      return;
+    }
+    this.positionMs = this.engine.position();
+    this.lastSavedMs = this.positionMs;
+    this.resumeSeekPending = false;
+    this.getUIContext().getPromptAction().showToast({
+      message: `从 ${TimeFormat.duration(ms)} 继续播放`
+    });
+    this.pendingSeekMs = -1;
   }
 
   // Persists at most once per second of movement; skips when the duration is
-  // unknown, during a slider drag, and after the page has been disposed.
-  // lastSavedMs === -1 forces the next call (used by "restart from head").
-  private saveProgress(): void {
-    if (this.progressKey === '' || this.disposed || this.isDragging) {
+  // unknown, during a slider drag, while a resume seek is in flight, and after
+  // the page has been disposed. lastSavedMs === -1 forces the next call (used
+  // by "restart from head"). The in-memory record is always updated; the file
+  // is rewritten at most every PROGRESS_SAVE_INTERVAL_MS unless forced.
+  private saveProgress(force: boolean = false): void {
+    if (this.progressKey === '' || this.disposed || this.isDragging || this.resumeSeekPending) {
       return;
     }
     const pos = this.engine.position();
@@ -180,7 +206,11 @@ export struct PlayerPage {
       durationMs: duration,
       updatedAt: Date.now()
     });
-    AppContext.progressStore.save();
+    const now = Date.now();
+    if (force || now - this.lastDiskSaveAt >= Limits.PROGRESS_SAVE_INTERVAL_MS) {
+      AppContext.progressStore.save();
+      this.lastDiskSaveAt = now;
+    }
   }
 
   build() {
@@ -193,12 +223,24 @@ export struct PlayerPage {
           })
           .onClick(() => this.showControls = !this.showControls)
           .gesture(LongPressGesture().onAction(() => {
-            // Restart from the head and clear the stored resume point so the
-            // next open starts at 0 too.
-            this.engine.seek(0);
+            // Restart from the head and reset the stored resume point so the
+            // next open starts at 0 too. Write through immediately instead of
+            // waiting for the periodic save (position 0 would otherwise look
+            // "unchanged" and be skipped).
             this.positionMs = 0;
-            this.lastSavedMs = -1;
-            this.saveProgress();
+            this.lastSavedMs = 0;
+            if (this.progressKey !== '') {
+              AppContext.progressStore.put(this.progressKey, {
+                positionMs: 0,
+                durationMs: this.engine.duration(),
+                updatedAt: Date.now()
+              });
+              AppContext.progressStore.save();
+              this.lastDiskSaveAt = Date.now();
+            }
+            this.engine.seek(0).catch((err: Error) => {
+              console.warn(`跳转失败: ${err.message}`);
+            });
           }))
         if (this.error !== '') {
           Column({ space: 12 }) {
@@ -217,7 +259,7 @@ export struct PlayerPage {
               // issue the command and let the engine state drive the icon.
               if (this.playing) {
                 this.engine.pause();
-                this.saveProgress();
+                this.saveProgress(true);
               } else {
                 this.engine.play();
               }

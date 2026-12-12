@@ -31,6 +31,15 @@ export class ProgressStore {
     for (const key of Object.keys(raw)) {
       this.data.set(key, raw[key]);
     }
+    // Oldest entries were serialized first, so trimming the head enforces the
+    // cap even if the file was written by an older/larger build.
+    while (this.data.size > Limits.PROGRESS_MAX_ENTRIES) {
+      const first = this.data.keys().next();
+      if (first.done === true) {
+        break;
+      }
+      this.data.delete(first.value);
+    }
   }
 
   save(): void {

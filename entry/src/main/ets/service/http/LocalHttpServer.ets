@@ -21,6 +21,7 @@ export class LocalHttpServer {
   private seq: number = 0;
   private active: number = 0;
   private idleTimer: number = -1;
+  private stopping: boolean = false;
   private decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
 
   port(): number {
@@ -29,6 +30,8 @@ export class LocalHttpServer {
 
   async ensureStarted(): Promise<number> {
     if (this.server !== undefined) {
+      // A caller actively needs the proxy: cancel any pending idle shutdown.
+      this.clearIdleTimer();
       return this.currentPort;
     }
     for (let p = Limits.HTTP_PORT_START; p <= Limits.HTTP_PORT_END; p++) {
@@ -45,6 +48,8 @@ export class LocalHttpServer {
         srv.on('connect', (client: socket.TCPSocketConnection) => {
           this.onConnection(client);
         });
+        // Starting fresh: drop any stale idle countdown from a previous life.
+        this.clearIdleTimer();
         this.server = srv;
         this.currentPort = p;
         return p;
@@ -112,18 +117,25 @@ export class LocalHttpServer {
     });
   }
 
-  private scheduleIdleStop(): void {
-    // Never start the countdown while a stream is still open; long video
-    // ranges must not be cut mid-transfer.
-    if (this.active > 0) {
-      return;
-    }
+  private clearIdleTimer(): void {
     if (this.idleTimer >= 0) {
       clearTimeout(this.idleTimer);
+      this.idleTimer = -1;
     }
+  }
+
+  private scheduleIdleStop(): void {
+    // Only idle-stop when no connection is open AND no stream is registered.
+    // A paused player keeps its stream registered and may resume later, so
+    // stopping then would drop its fileId and potentially change the port.
+    if (this.active > 0 || this.streams.size > 0) {
+      return;
+    }
+    this.clearIdleTimer();
     this.idleTimer = setTimeout(() => {
       this.idleTimer = -1;
-      if (this.active === 0) {
+      // Re-check at fire time: state may have changed since scheduling.
+      if (this.active === 0 && this.streams.size === 0) {
         this.stop().catch(() => {});
       }
     }, 30000);
@@ -228,14 +240,24 @@ export class LocalHttpServer {
   }
 
   async stop(): Promise<void> {
-    if (this.idleTimer >= 0) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = -1;
+    // Guard against a manual stop racing the idle timer: a second entry would
+    // otherwise close an already-closing server.
+    if (this.stopping) {
+      return;
     }
-    if (this.server !== undefined) {
-      await this.server.close();
-      this.server = undefined;
-      this.currentPort = 0;
+    this.stopping = true;
+    this.clearIdleTimer();
+    // Capture and null the server before awaiting close() so a racing caller
+    // never sees a half-closed server.
+    const srv = this.server;
+    this.server = undefined;
+    try {
+      if (srv !== undefined) {
+        await srv.close();
+        this.currentPort = 0;
+      }
+    } finally {
+      this.stopping = false;
     }
     this.streams.clear();
     this.active = 0;

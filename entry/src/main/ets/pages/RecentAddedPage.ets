@@ -28,6 +28,10 @@ class MediaScanSource implements ScanSource {
   }
 }
 
+// A source whose baseline scan keeps timing out would otherwise run a full
+// (up to 180s) scan every time the page opens; retry it at most this often.
+const PARTIAL_RETRY_MS: number = 120000;
+
 // Cross-source "recently added" list. Entries are served from the per-source
 // indexes on disk first (works offline), then a background scan refreshes them.
 // Baseline scans mark nothing NEW; incremental scans mark files first seen at or
@@ -90,8 +94,10 @@ export struct RecentAddedPage {
         if (gen !== this.scanGen || token.cancelled) {
           return;
         }
-        const skip = !full && source.baselineDone &&
-          Date.now() - source.lastScanAt < Limits.INCREMENTAL_MIN_INTERVAL_MS;
+        const recentlyTriedPartial = !full && !source.baselineDone &&
+          source.lastScanAt > 0 && Date.now() - source.lastScanAt < PARTIAL_RETRY_MS;
+        const skip = recentlyTriedPartial || (!full && source.baselineDone &&
+          Date.now() - source.lastScanAt < Limits.INCREMENTAL_MIN_INTERVAL_MS);
         if (skip) {
           continue;
         }
@@ -100,6 +106,8 @@ export struct RecentAddedPage {
           this.scannedCount = base + count;
         });
       }
+    } catch (e) {
+      console.error(`RecentAddedPage: scan failed: ${e}`);
     } finally {
       if (gen === this.scanGen) {
         this.scanning = false;
@@ -151,17 +159,17 @@ export struct RecentAddedPage {
     };
     const merged = mergeEntries(this.indexStore.load(source.id), input, now);
     this.indexStore.save(source.id, merged);
-    if (!partial) {
-      const stored = AppContext.sourceStore.get(source.id);
-      const target = stored === undefined ? source : stored;
-      target.lastScanAt = now;
-      if (baselineMode) {
-        target.baselineDone = true;
-        // Must be > scanStart or every baseline entry would count as NEW.
-        target.baselineAt = Math.max(now, scanStart + 1);
-      }
-      AppContext.sourceStore.update(target);
+    const stored = AppContext.sourceStore.get(source.id);
+    const target = stored === undefined ? source : stored;
+    // lastScanAt advances even for partial scans so a chronically timing-out
+    // source is not rescanned on every page appearance.
+    target.lastScanAt = now;
+    if (!partial && baselineMode) {
+      target.baselineDone = true;
+      // Must be > scanStart or every baseline entry would count as NEW.
+      target.baselineAt = Math.max(now, scanStart + 1);
     }
+    AppContext.sourceStore.update(target);
   }
 
   private open(entry: RecentEntry): void {
@@ -178,10 +186,12 @@ export struct RecentAddedPage {
 
   private isNewEntry(entry: RecentEntry): boolean {
     const source = AppContext.sourceStore.get(entry.sourceId);
-    if (source === undefined) {
+    // Without a completed baseline there is no reference point, so nothing can
+    // be "new"; in particular a partial baseline must never show NEW.
+    if (source === undefined || source.baselineAt === undefined) {
       return false;
     }
-    return isEntryNew(entry, source.baselineAt ?? 0, Date.now());
+    return isEntryNew(entry, source.baselineAt, Date.now());
   }
 
   private toItem(entry: RecentEntry): MediaItem {

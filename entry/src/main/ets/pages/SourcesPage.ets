@@ -6,6 +6,7 @@ import { EmptyState } from '../components/EmptyState';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { SmbClientFactory } from '../service/smb/SmbClientFactory';
 import { SmbClient, SmbCredential } from '../service/smb/SmbClient';
+import { Libsmb2Adapter } from '../service/smb/Libsmb2Adapter';
 import { RecentIndexStore } from '../service/library/RecentIndexStore';
 import { Paths } from '../common/Constants';
 import { sha1Hex } from '../utils/Hash';
@@ -25,8 +26,16 @@ export struct SourcesPage {
   @State showEdit: boolean = false;
   // Source ids that failed to connect in BrowsePage; shown as a red badge.
   @StorageLink('sourceErrors') sourceErrors: string[] = [];
+  // Bumped by SettingsPage after rename/disable/delete so this page (which stays
+  // alive underneath the settings route) re-reads the store instead of showing
+  // stale rows.
+  @StorageLink('sourcesRefreshToken') @Watch('onSourcesRefresh') sourcesToken: number = 0;
 
   aboutToAppear(): void {
+    this.sources = AppContext.sourceStore.list();
+  }
+
+  onSourcesRefresh(): void {
     this.sources = AppContext.sourceStore.list();
   }
 
@@ -52,7 +61,9 @@ export struct SourcesPage {
       baselineDone: false
     };
     const credential: SmbCredential = { user: user, password: password, domain: '' };
-    const client: SmbClient = SmbClientFactory.create(credential);
+    // Metadata-only adapter for the probe: it must not touch the hybrid
+    // libsmbclient sessions that live playback may be using.
+    const client: SmbClient = new Libsmb2Adapter(credential);
     try {
       await client.connect(candidate);
       await client.list('');
@@ -77,20 +88,47 @@ export struct SourcesPage {
     this.sources = AppContext.sourceStore.list();
   }
 
+  // Cleanup is best-effort per step: one failing step (e.g. a wedged SMB
+  // session) must not prevent the source entry itself from being removed.
   private async deleteSource(id: string): Promise<void> {
-    // Drop cached media clients before forgetting the source so no orphaned
-    // SMB session or open file handle outlives the source entry. The same
-    // cleanup as the settings page: cache, recent index and covers too.
-    MediaSourceFactory.drop(id);
-    await SmbClientFactory.drop(id);
-    await AppContext.credentials.remove(id);
-    AppContext.libraryStore.invalidate(id);
-    const files = AppContext.ctx?.filesDir ?? '';
-    if (files !== '') {
-      new RecentIndexStore(`${files}/${Paths.RECENT_DIR}`).remove(id);
+    try {
+      MediaSourceFactory.drop(id);
+    } catch (e) {
+      console.warn(`删除来源: 释放媒体缓存失败: ${e}`);
     }
-    AppContext.cover.removeBySource(id);
-    AppContext.sourceStore.remove(id);
+    try {
+      await SmbClientFactory.drop(id);
+    } catch (e) {
+      console.warn(`删除来源: 断开 SMB 会话失败: ${e}`);
+    }
+    try {
+      await AppContext.credentials.remove(id);
+    } catch (e) {
+      console.warn(`删除来源: 删除凭据失败: ${e}`);
+    }
+    try {
+      AppContext.libraryStore.invalidate(id);
+    } catch (e) {
+      console.warn(`删除来源: 清空目录缓存失败: ${e}`);
+    }
+    try {
+      const files = AppContext.ctx?.filesDir ?? '';
+      if (files !== '') {
+        new RecentIndexStore(`${files}/${Paths.RECENT_DIR}`).remove(id);
+      }
+    } catch (e) {
+      console.warn(`删除来源: 删除最近索引失败: ${e}`);
+    }
+    try {
+      AppContext.cover.removeBySource(id);
+    } catch (e) {
+      console.warn(`删除来源: 删除封面失败: ${e}`);
+    }
+    try {
+      AppContext.sourceStore.remove(id);
+    } catch (e) {
+      console.warn(`删除来源: 写入来源列表失败: ${e}`);
+    }
     if (this.sourceErrors.includes(id)) {
       this.sourceErrors = this.sourceErrors.filter((sid: string) => sid !== id);
     }
@@ -141,7 +179,10 @@ export struct SourcesPage {
                       if (ev.stopPropagation !== undefined) {
                         ev.stopPropagation();
                       }
-                      this.deleteSource(source.id);
+                      this.deleteSource(source.id).catch((err: Error) => {
+                        console.warn(`删除来源失败: ${err.message}`);
+                        this.getUIContext().getPromptAction().showToast({ message: '删除失败，请重试' });
+                      });
                     })
                 }
                 .width('100%')

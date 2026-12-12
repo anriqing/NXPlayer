@@ -325,26 +325,28 @@ export struct RecentAddedPage {
     };
   }
 
-  // 1 column on phones, 2 on small tablets, 3 on large tablets/landscape.
-  private recentColumns(): string {
+  // Card width by breakpoint: 1 per row on phones, 2 on small tablets, 3 on
+  // large tablets/landscape. A wrapping Flex is used instead of a Grid because
+  // the sections already live inside a scrolling List; a nested Grid would
+  // claim its own scrolling and collapse to an ambiguous height.
+  private recentItemWidth(): string {
     if (this.windowWidth < 600) {
-      return '1fr';
+      return '100%';
     }
     if (this.windowWidth < 840) {
-      return '1fr 1fr';
+      return '50%';
     }
-    return '1fr 1fr 1fr';
+    return '33.3%';
   }
 
-  // Group headers stay outside the grid so they always span the full width and
-  // each day section keeps its own row count.
+  // Group headers stay outside the wrapping row so they span the full width.
   @Builder
   groupContent(title: string, group: RecentEntry[]) {
     if (group.length > 0) {
       RecentGroupHeader({ title: title })
-      Grid() {
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
         ForEach(group, (entry: RecentEntry) => {
-          GridItem() {
+          Column() {
             VideoCard({
               item: this.toItem(entry),
               thumbUri: '',
@@ -357,11 +359,12 @@ export struct RecentAddedPage {
                 this.detailsVisible = true;
               }))
           }
+          .width(this.recentItemWidth())
+          .padding(6)
           .opacity(entry.missing === true ? 0.35 : 1)
         }, (entry: RecentEntry) => this.cardKey(entry))
       }
-      .columnsTemplate(this.recentColumns())
-      .columnsGap(12).rowsGap(12).padding({ left: 16, right: 16 })
+      .padding({ left: 10, right: 10 })
     }
   }
 

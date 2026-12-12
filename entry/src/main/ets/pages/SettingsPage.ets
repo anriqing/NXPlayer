@@ -23,9 +23,16 @@ export struct SettingsPage {
     }
   }
 
+  // Tells the sources list (still mounted under this route) to re-read the
+  // store after a mutation made here.
+  private notifySourcesChanged(): void {
+    AppStorage.setOrCreate('sourcesRefreshToken', Date.now());
+  }
+
   // Deleting a source must leave nothing behind that could resurface later:
   // cached clients, the SMB session, stored credentials, the browse cache, the
-  // recent index JSON and the source's custom covers.
+  // recent index JSON and the source's custom covers. Every step is
+  // best-effort so one failure cannot block removing the source entry itself.
   private async deleteSource(): Promise<void> {
     if (this.deleting) {
       return;
@@ -34,22 +41,48 @@ export struct SettingsPage {
     const id = this.sourceId;
     try {
       MediaSourceFactory.drop(id);
+    } catch (e) {
+      console.warn(`删除来源: 释放媒体缓存失败: ${e}`);
+    }
+    try {
       await SmbClientFactory.drop(id);
+    } catch (e) {
+      console.warn(`删除来源: 断开 SMB 会话失败: ${e}`);
+    }
+    try {
       await AppContext.credentials.remove(id);
+    } catch (e) {
+      console.warn(`删除来源: 删除凭据失败: ${e}`);
+    }
+    try {
       AppContext.libraryStore.invalidate(id);
+    } catch (e) {
+      console.warn(`删除来源: 清空目录缓存失败: ${e}`);
+    }
+    try {
       const files = AppContext.ctx?.filesDir ?? '';
       if (files !== '') {
         new RecentIndexStore(`${files}/${Paths.RECENT_DIR}`).remove(id);
       }
+    } catch (e) {
+      console.warn(`删除来源: 删除最近索引失败: ${e}`);
+    }
+    try {
       AppContext.cover.removeBySource(id);
+    } catch (e) {
+      console.warn(`删除来源: 删除封面失败: ${e}`);
+    }
+    try {
       AppContext.sourceStore.remove(id);
     } catch (e) {
-      console.error(`SettingsPage: 删除来源失败: ${e}`);
-      this.getUIContext().getPromptAction().showToast({ message: '删除失败，请重试' });
-      return;
-    } finally {
-      this.deleting = false;
+      console.warn(`删除来源: 写入来源列表失败: ${e}`);
     }
+    const errors: string[] = AppStorage.get<string[]>('sourceErrors') ?? [];
+    if (errors.includes(id)) {
+      AppStorage.setOrCreate('sourceErrors', errors.filter((sid: string) => sid !== id));
+    }
+    this.deleting = false;
+    this.notifySourcesChanged();
     this.pathStack.pop();
   }
 
@@ -85,7 +118,11 @@ export struct SettingsPage {
               .layoutWeight(1)
               .onChange((value: string) => this.label = value)
             Button('保存名称').onClick(() => {
+              if (this.label.trim() === '') {
+                return;
+              }
               AppContext.sourceStore.rename(this.sourceId, this.label);
+              this.notifySourcesChanged();
               this.getUIContext().getPromptAction().showToast({ message: '已保存' });
             })
           }.width('100%').padding({ left: 16, right: 16 })
@@ -93,6 +130,7 @@ export struct SettingsPage {
             .width('90%')
             .onClick(() => {
               AppContext.sourceStore.setEnabled(this.sourceId, false);
+              this.notifySourcesChanged();
               this.pathStack.pop();
             })
           Button('删除此来源')

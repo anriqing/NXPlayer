@@ -6,6 +6,7 @@ import { PlayerEngine, PlayerCallbacks } from '../service/play/PlayerEngine';
 import { VolumeController } from '../service/play/VolumeController';
 import { MediaSource, PlaybackTarget } from '../service/media/MediaSource';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
+import { SmbClientFactory } from '../service/smb/SmbClientFactory';
 import { SmbCredential } from '../service/smb/SmbClient';
 import { PlayerControls } from '../components/PlayerControls';
 import { ProgressStore, shouldResume } from '../service/play/ProgressStore';
@@ -46,6 +47,10 @@ export struct PlayerPage {
   private currentTarget: PlaybackTarget | undefined = undefined;
   private timer: number = -1;
   private disposed: boolean = false;
+  // Once the player reports 'playing', a later AVPlayer error is a mid-playback
+  // interruption (network drop / file went away) rather than a failed open.
+  private playbackStarted: boolean = false;
+  private retrying: boolean = false;
   private progressKey: string = '';
   private lastSavedMs: number = -1;
   private pendingSeekMs: number = -1;
@@ -57,6 +62,15 @@ export struct PlayerPage {
   private xController: XComponentController = new XComponentController();
 
   async aboutToAppear(): Promise<void> {
+    await this.startPlayback();
+  }
+
+  // (Re)builds the whole playback pipeline: resolve source, open the stream and
+  // prepare the engine. Called once on appear and again by 「重试」, which resets
+  // the previous engine/stream/session first.
+  private async startPlayback(): Promise<void> {
+    this.error = '';
+    this.playbackStarted = false;
     const source = AppContext.sourceStore.get(this.params.sourceId);
     if (source === undefined) {
       this.error = '来源不存在';
@@ -110,6 +124,7 @@ export struct PlayerPage {
             }
           } else if (state === 'playing') {
             this.playing = true;
+            this.playbackStarted = true;
             AppContext.thumb.setPlayerPlaying(true);
           } else if (state === 'paused' || state === 'completed' || state === 'released') {
             this.playing = false;
@@ -118,7 +133,10 @@ export struct PlayerPage {
         },
         onError: (message: string) => {
           AppContext.thumb.setPlayerPlaying(false);
-          this.error = message;
+          this.playing = false;
+          // A drop after playback began is almost always network/file loss; the
+          // raw AVPlayer code means nothing to the user in that case.
+          this.error = this.playbackStarted ? '播放中断：网络或文件不可用' : message;
         }
       };
       await this.engine.prepare(target, callbacks);
@@ -159,6 +177,64 @@ export struct PlayerPage {
       }
       await this.engine.release();
     }
+  }
+
+  // Tears down whatever the failed attempt left behind and rebuilds from
+  // scratch. Dropping the cached media source and SMB session is deliberate: a
+  // dead connection would otherwise be handed back by the factories.
+  private retryPlayback(): void {
+    if (this.retrying) {
+      return;
+    }
+    this.retrying = true;
+    this.retryPlaybackAsync().then(() => {
+      this.retrying = false;
+    }).catch((err: Error) => {
+      this.retrying = false;
+      console.warn(`重试播放失败: ${err.message}`);
+    });
+  }
+
+  private async retryPlaybackAsync(): Promise<void> {
+    if (this.timer >= 0) {
+      clearInterval(this.timer);
+      this.timer = -1;
+    }
+    AppContext.thumb.setPlayerPlaying(false);
+    this.playing = false;
+    this.isDragging = false;
+    this.positionMs = 0;
+    this.durationMs = 0;
+    this.lastSavedMs = -1;
+    this.pendingSeekMs = -1;
+    this.resumeSeekPending = false;
+    this.restartPending = false;
+    const target = this.currentTarget;
+    this.currentTarget = undefined;
+    try {
+      await this.engine.release();
+    } catch (e) {
+      console.warn(`重试: 释放播放器失败: ${e}`);
+    }
+    if (target !== undefined && this.source !== undefined) {
+      try {
+        await this.source.releasePlayback(target);
+      } catch (e) {
+        console.warn(`重试: 释放播放流失败: ${e}`);
+      }
+    }
+    try {
+      MediaSourceFactory.drop(this.params.sourceId);
+    } catch (e) {
+      console.warn(`重试: 释放媒体缓存失败: ${e}`);
+    }
+    try {
+      await SmbClientFactory.drop(this.params.sourceId);
+    } catch (e) {
+      console.warn(`重试: 断开 SMB 会话失败: ${e}`);
+    }
+    this.source = undefined;
+    await this.startPlayback();
   }
 
   aboutToDisappear(): void {
@@ -504,7 +580,10 @@ export struct PlayerPage {
         if (this.error !== '') {
           Column({ space: 12 }) {
             Text(this.error).fontColor(Color.White)
-            Button('返回').onClick(() => this.pathStack.pop())
+            Row({ space: 12 }) {
+              Button('重试').onClick(() => this.retryPlayback())
+              Button('返回').onClick(() => this.pathStack.pop())
+            }
           }
         } else if (this.showControls || this.locked) {
           PlayerControls({

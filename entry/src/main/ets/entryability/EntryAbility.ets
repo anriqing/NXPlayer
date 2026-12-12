@@ -15,6 +15,11 @@ function publishWindowWidth(widthPx: number): void {
 }
 
 export default class EntryAbility extends UIAbility {
+  private mainWindow: window.Window | undefined = undefined;
+  private sizeListener: (size: window.Size) => void = (size: window.Size) => {
+    publishWindowWidth(size.width);
+  };
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     AppContext.init(this.context);
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
@@ -43,11 +48,10 @@ export default class EntryAbility extends UIAbility {
         hilog.error(DOMAIN, 'testTag', 'Failed to get main window. Cause: %{public}s', JSON.stringify(err));
         return;
       }
+      this.mainWindow = win;
       publishWindowWidth(win.getWindowProperties().windowRect.width);
       try {
-        win.on('windowSizeChange', (size: window.Size) => {
-          publishWindowWidth(size.width);
-        });
+        win.on('windowSizeChange', this.sizeListener);
       } catch (e) {
         hilog.error(DOMAIN, 'testTag', 'Failed to watch window size: %{public}s', JSON.stringify(e));
       }
@@ -63,6 +67,14 @@ export default class EntryAbility extends UIAbility {
   onWindowStageDestroy(): void {
     // Main window is destroyed, release UI related resources
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
+    if (this.mainWindow !== undefined) {
+      try {
+        this.mainWindow.off('windowSizeChange', this.sizeListener);
+      } catch (e) {
+        hilog.error(DOMAIN, 'testTag', 'Failed to unwatch window size: %{public}s', JSON.stringify(e));
+      }
+      this.mainWindow = undefined;
+    }
   }
 
   onForeground(): void {

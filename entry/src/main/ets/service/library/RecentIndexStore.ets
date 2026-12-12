@@ -21,7 +21,11 @@ export class RecentIndexStore {
       if (!fs.accessSync(path)) {
         return [];
       }
-      return JSON.parse(fs.readTextSync(path)) as RecentEntry[];
+      const parsed = JSON.parse(fs.readTextSync(path)) as RecentEntry[];
+      if (!Array.isArray(parsed)) {
+        throw new Error('recent index is not an array');
+      }
+      return parsed;
     } catch (e) {
       try {
         fs.renameSync(path, `${path}.bak`);

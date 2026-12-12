@@ -179,7 +179,13 @@ export class CoverService {
       }
       this.data.delete(key);
     }
-    this.save();
+    try {
+      this.save();
+    } catch (e) {
+      // The in-memory entries are already gone; the orphan files were deleted
+      // above and a failed persist heals on the next save.
+      console.warn(`保存封面索引失败: ${e}`);
+    }
   }
 
   // Drops the custom cover so the list falls back to the automatic thumbnail.

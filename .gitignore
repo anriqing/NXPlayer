@@ -10,3 +10,12 @@
 /.clang-tidy
 **/.test
 /.appanalyzer
+/.superpowers/
+**/oh_modules
+**/.idea/
+**/signing
+*.p12
+*.cer
+*.p7b
+*.har
+**/.sign/

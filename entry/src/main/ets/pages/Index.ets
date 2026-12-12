@@ -1,23 +1,37 @@
+import { SourcesPage } from './SourcesPage';
+import { BrowsePage } from './BrowsePage';
+import { RecentAddedPage } from './RecentAddedPage';
+import { PlayerPage } from './PlayerPage';
+import { SettingsPage } from './SettingsPage';
+import { HistoryPage } from './HistoryPage';
+import { Routes, BrowseParams, PlayerParams } from '../common/NavigationRoutes';
+
 @Entry
 @Component
 struct Index {
-  @State message: string = 'Hello World';
+  @Provide('pathStack') pathStack: NavPathStack = new NavPathStack();
+
+  @Builder
+  pageMap(name: string, param: Object) {
+    if (name === Routes.BROWSE) {
+      BrowsePage({ params: param as BrowseParams })
+    } else if (name === Routes.RECENT) {
+      RecentAddedPage()
+    } else if (name === Routes.PLAYER) {
+      PlayerPage({ params: param as PlayerParams })
+    } else if (name === Routes.SETTINGS) {
+      SettingsPage({ sourceId: param as string })
+    } else if (name === Routes.HISTORY) {
+      HistoryPage()
+    }
+  }
 
   build() {
-    RelativeContainer() {
-      Text(this.message)
-        .id('HelloWorld')
-        .fontSize($r('app.float.page_text_font_size'))
-        .fontWeight(FontWeight.Bold)
-        .alignRules({
-          center: { anchor: '__container__', align: VerticalAlign.Center },
-          middle: { anchor: '__container__', align: HorizontalAlign.Center }
-        })
-        .onClick(() => {
-          this.message = 'Welcome';
-        })
+    Navigation(this.pathStack) {
+      SourcesPage()
     }
-    .height('100%')
-    .width('100%')
+    .navDestination(this.pageMap)
+    .hideTitleBar(true)
+    .mode(NavigationMode.Stack)
   }
 }

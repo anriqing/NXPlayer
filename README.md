@@ -1,55 +1,104 @@
 # NXplayer
 
-> 鸿蒙 7（HarmonyOS 7 / API 26）上的本地与 NAS 视频播放器项目。
-> 目标：补齐 MXPlayer 式的「跨目录最近添加」与「指定第 x 秒画面做封面」。
+> 鸿蒙（HarmonyOS 6.1 / 7）上的本地与 SMB/NAS 视频播放器，补齐「跨目录最近添加」与「指定第 x 秒画面作封面」两项能力。
 
-## 结论速览
+**架构一句话**：ArkUI 页面 + `AppContext` 服务层（来源/片库/最近添加、SMB 双适配器、本地 HTTP Range 代理、抽帧与封面、播放进度），
+播放使用系统 `AVPlayer` + `XComponent` Surface，SMB 随机读在 TaskPool worker 中执行。
 
-| 问题 | 结论 |
+## 功能
+
+- 本地目录与 SMB 共享来源，目录浏览、自然排序、视频过滤；
+- 跨来源「最近添加」聚合页，按天分组，7 天内新增带 NEW，下拉刷新，离线读缓存；
+- 播放进度记忆与续播，MXPlayer 式手势（双击、滑动、长按、锁屏），倍速与画面比例；
+- 「用当前画面作封面」与片库内拖动取帧作封面，预览一致，可恢复默认封面；
+- 手机/平板自适应布局（1/2/3 列按断点切换）；
+- 错误状态：来源连接失败标红不阻塞、单目录扫描失败继续、损坏索引自动降级。
+
+## 兼容性
+
+| 项 | 值 |
 |---|---|
-| 现成 App 有没有同时满足两项的 | 没有。VidHub 只有「最近添加」且依赖 TMDB 刮削；流心两项都缺但底子最好 |
-| 能否开发 | 能。功能 B 约 1 人日，功能 A 约 5 到 6 人日，含联调约 8 人日 |
-| 最大障碍 | 流心的 `libmpvnative` 子模块私有（公开访问 404），没有它编不出完整 HAP |
-| 首选路线 | 把改动做成可合并补丁交给流心作者；备选是独立「片库伴侣」App |
+| 目标 SDK | API 26（`targetSdkVersion 26.0.1`，HarmonyOS 7） |
+| 最低系统 | HarmonyOS 6.1 / API 24（`compatibleSdkVersion 6.1.1(24)`） |
+| 设备类型 | phone / tablet，仅 arm64 真机（SMB 原生库无模拟器版本） |
+| 构建环境 | DevEco Studio 26.0.1.450 + HarmonyOS SDK 26 |
+
+## 快速开始
+
+**构建前置**：本仓库不包含第三方 SMB 原生库 HAR（`.gitignore` 排除了 `*.har`）。
+
+1. 下载并校验：
+   - `https://github.com/isaced/libsmb2-ohos/releases/download/v0.2.0/libsmb2-ohos.har`
+   - `https://github.com/isaced/libsmb2-ohos/releases/download/v0.2.0/SHA256SUMS`
+   校验通过后放到 `entry/libs/libsmb2-ohos.har`。
+2. 在 DevEco Terminal 安装依赖（会同时安装 `@ohos/libsmbclient`）：
+
+   ```bash
+   ohpm install
+   ```
+
+构建签名 HAP（使用 DevEco 自带 Node/JBR/hvigor）：
+
+```bash
+export PATH="/c/Program Files/Huawei/DevEco Studio/tools/node:/c/Program Files/Huawei/DevEco Studio/jbr/bin:$PATH"
+export DEVECO_SDK_HOME="C:/Program Files/Huawei/DevEco Studio/sdk"
+"/c/Program Files/Huawei/DevEco Studio/tools/hvigor/bin/hvigorw" --mode module -p module=entry@default -p product=default -p buildMode=debug assembleHap --no-daemon
+```
+
+安装到已授权设备：
+
+```bash
+hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
+```
+
+首次在新设备上安装、自动签名、UDID 登记、证书年度更新与常见错误码，见 [安装与签名](docs/安装与签名.md)。
+
+本地单元测试：
+
+```bash
+export PATH="/c/Program Files/Huawei/DevEco Studio/tools/node:/c/Program Files/Huawei/DevEco Studio/jbr/bin:$PATH"
+export DEVECO_SDK_HOME="C:/Program Files/Huawei/DevEco Studio/sdk"
+"/c/Program Files/Huawei/DevEco Studio/tools/hvigor/bin/hvigorw" --mode module -p module=entry@default -p product=default test --no-daemon
+```
+
+设备集成测试（构建 `entry@ohosTest` 后执行，保持屏幕解锁）：
+
+```bash
+hdc shell aa test -b com.nxplayer.app -m entry_test -s unittest OpenHarmonyTestRunner -s timeout 300000
+```
 
 ## 文档
 
 | 文档 | 内容 |
 |---|---|
-| [流心播放器改造方案](docs/流心播放器改造方案.md) | 验收标准、数据模型、扫描器、UI 线框、19 个文件的改动清单、工期、风险、验收用例 |
-| [鸿蒙开发环境搭建](docs/鸿蒙开发环境搭建.md) | DevEco Studio 26 安装、SDK API 26、自动签名、真机调试、8 类常见报错 |
+| [设计 SPEC](docs/superpowers/specs/2026-12-12-nxplayer-design.md) | 需求、验收标准、技术选型、数据模型、错误处理与里程碑 |
+| [实施计划](docs/superpowers/plans/2026-12-12-nxplayer-v1.md) | 20 个任务的实现步骤、接口与测试要求 |
+| [安装与签名](docs/安装与签名.md) | 自动签名、新设备 UDID、构建/安装/测试命令、纯净模式、错误码 |
+| [验收记录](docs/验收记录.md) | SPEC 10.3 的 12 条用例、自动化/设备测试证据、偏差与已知限制 |
+| [SMB 选型记录](docs/spike/smb-selection.md) | libsmb2 + libsmbclient 混合方案的实测与指标 |
+| [鸿蒙开发环境搭建](docs/鸿蒙开发环境搭建.md) | 环境安装历史笔记（实际路径以《安装与签名》为准） |
+| [流心播放器改造方案](docs/流心播放器改造方案.md) | 立项前的背景分析与两条实现路线 |
 
-## 关键代码事实（已核对）
+## 工程结构
 
-- 抽帧能力已存在：`FFmpegThumbnailUtil.extractScreenshot(uri, positionMs, requestId)`、`extractCover`、拖动条帧预览 `framePreviewSession`。
-- 封面落盘已存在：`ImageFileUtil.savePickedCover(uri, date)`，入口在 `VideoItemComponent.changeVideoCover`（长按「修改封面」）。
-- 现有「最近」只有两种：文件夹内「按添加时间排序」，以及「最近播放」（上限 30 条）。
-- WebDAV 的 PROPFIND 目前只要 `resourcetype` 和 `getcontentlength`，加 `getlastmodified` 即可拿到真实修改时间。
-- SMB 的 `SmbEntry` 只有 `{name, size, directory}`，没有 mtime，先用「首次发现时间」做索引。
+| 层 | 位置 | 职责 |
+|---|---|---|
+| 页面 | `entry/src/main/ets/pages/` | `Index` 导航容器、浏览、最近添加、播放、来源、设置、SMB 调试页 |
+| 组件 | `entry/src/main/ets/components/` | 视频卡片、播放控件、取帧弹窗、详情面板、来源编辑 |
+| 媒体源 | `entry/src/main/ets/service/media/` | `MediaSource` 抽象、本地/SMB 实现、抽帧 |
+| SMB | `entry/src/main/ets/service/smb/` | `SmbClient` 接口、libsmb2 元数据 + libsmbclient TaskPool 随机读、工厂与会话管理 |
+| HTTP 代理 | `entry/src/main/ets/service/http/` | Range 解析、8 MiB 预读窗口、本地流式代理 |
+| 片库 | `entry/src/main/ets/service/library/` | 来源与凭据、目录缓存、最近添加索引与递归扫描 |
+| 播放 | `entry/src/main/ets/service/play/` | `PlayerEngine`（AVPlayer + Surface）、进度记忆、音量/亮度 |
+| 缩略图/封面 | `entry/src/main/ets/service/thumb/` | 缩略图管线、版本化封面文件 |
+| 公共 | `entry/src/main/ets/common/`、`utils/`、`model/` | 服务定位、常量、导航参数、类型与纯工具 |
 
-## 环境
+## 已知限制
 
-| 项 | 要求 |
-|---|---|
-| IDE | DevEco Studio 26.0.x（配套 HarmonyOS SDK 26 / API 26） |
-| 设备 | 鸿蒙 7 手机/平板，仅在 arm64 真机可调试 |
-| 签名 | 华为账号实名 + 自动签名（调试证书约 1 年有效） |
-| 系统设置 | 开发者模式 + USB 调试 + 关闭纯净模式「增强防护」 |
-
-## 下一步
-
-1. 完成华为开发者账号实名认证。
-2. 装 DevEco Studio 26 与 SDK，先跑通一个空白工程的真机安装。
-3. 向流心作者申请 `libmpvnative` 只读权限，或准备提 PR。
-4. 拿到权限后先做功能 B（一天可验证），再做功能 A。
-
-## 会话迁移说明
-
-本项目的规划会话已从 `D:\03.Docs\MyNotes` 工作区迁到本项目工作区：
-
-- 会话记录：`~/.dsh/sessions/--D-04.Work-NXplayer--/session-dadf9a52-a2d9-41cf-b895-c4dcb888bff8/`
-- 会话内 `cwd` 已改写为 `D:\04.Work\NXplayer`，工作区登记已更新。
-- 原文件未删除，作为安全副本保留在旧工作区目录；改动前的完整备份在 `~/.dsh/.backups/move-session-2026-12-12T06-11-31-778Z/`。
-- **需要重启 DSH 才能在新工作区看到这条会话**；迁移那一刻之后的对话仍写在旧文件里，不会回填。
-
-回滚方式：把备份目录里的 `session/` 与 `workspace.json` 覆盖回原位置，再重启。
+- **格式**：avi / rmvb / wmv 不可播放，列表可见并标「不支持」；可播放白名单为 mp4 / m4v / mkv / ts / m2ts，无 HLS/直播。
+- **字幕**：不支持内封轨与外挂字幕。
+- **网络源**：仅 SMB，不支持 WebDAV / NFS / DLNA 与投屏。
+- **分发许可**：`@ohos/libsmbclient` 内含 Samba `libsmbclient`（GPLv3）二进制，对外分发前须完成许可证合规确认。
+- **平台**：仅 arm64 真机；无后台扫描、后台播放、画中画；不上架应用市场。
+- **测试状态**：本地单元测试 50/50 通过；平板 PCE-W30（API 24）设备测试套件 14/14 通过（含 `SmbExtractor`）；部分 UI 验收用例待真机走查，详见 [验收记录](docs/验收记录.md)。
+- **签名**：调试证书约 1 年有效，到期前需重新自动签名并覆盖安装。

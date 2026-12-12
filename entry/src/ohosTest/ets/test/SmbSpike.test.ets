@@ -36,24 +36,28 @@ function log(line: string): void {
   console.info(text);
 }
 
+// `aa test -s key value` delivers keys verbatim (e.g. '-s host'), while other
+// harnesses may expose the bare key. Accept either form.
 function param(params: Record<string, string>, key: string): string {
-  const value = params[key];
-  return value === undefined ? '' : value;
+  const direct = params[key];
+  if (direct !== undefined) {
+    return direct;
+  }
+  const prefixed = params[`-s ${key}`];
+  return prefixed === undefined ? '' : prefixed;
 }
 
 // Log a non-secret parameter only when it was supplied, so diagnostics never
 // imply a value the caller did not pass.
 function logParam(params: Record<string, string>, key: string): void {
-  const value = params[key];
-  if (value !== undefined) {
-    log(`${key}=${value}`);
+  if (params[key] !== undefined || params[`-s ${key}`] !== undefined) {
+    log(`${key}=${param(params, key)}`);
   }
 }
 
 // The password is never logged; only whether one was provided.
 function logPasswordPresence(params: Record<string, string>): void {
-  const value = params['password'];
-  const present = value !== undefined && value !== '';
+  const present = param(params, 'password') !== '';
   log(`passwordPresent=${present}`);
 }
 

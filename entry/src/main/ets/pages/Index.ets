@@ -3,6 +3,7 @@ import { BrowsePage } from './BrowsePage';
 import { RecentAddedPage } from './RecentAddedPage';
 import { PlayerPage } from './PlayerPage';
 import { SettingsPage } from './SettingsPage';
+import { HistoryPage } from './HistoryPage';
 import { Routes, BrowseParams, PlayerParams } from '../common/NavigationRoutes';
 
 @Entry
@@ -20,6 +21,8 @@ struct Index {
       PlayerPage({ params: param as PlayerParams })
     } else if (name === Routes.SETTINGS) {
       SettingsPage({ sourceId: param as string })
+    } else if (name === Routes.HISTORY) {
+      HistoryPage()
     }
   }
 

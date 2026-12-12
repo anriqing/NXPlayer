@@ -60,6 +60,16 @@ export interface ProgressRecord {
   updatedAt: number;
 }
 
+export interface HistoryEntry {
+  sourceId: string;
+  path: string;
+  name: string;
+  size: number;
+  positionMs: number;
+  durationMs: number;
+  updatedAt: number;
+}
+
 export interface ScanResult {
   entries: MediaItem[];
   truncated: boolean;

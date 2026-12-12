@@ -56,6 +56,9 @@ export struct PlayerPage {
   private playbackStarted: boolean = false;
   private retrying: boolean = false;
   private progressKey: string = '';
+  // Size reported by stat(), stored with history rows so the list can show the
+  // file identity even though the key itself is size-independent.
+  private fileSize: number = 0;
   private lastSavedMs: number = -1;
   private pendingSeekMs: number = -1;
   private resumeSeekPending: boolean = false;
@@ -105,6 +108,7 @@ export struct PlayerPage {
         if (this.disposed) {
           return;
         }
+        this.fileSize = info.size;
         this.progressKey = await ProgressStore.keyOf(this.params.sourceId, this.params.path, info.size);
         const saved = AppContext.progressStore.get(this.progressKey);
         if (saved !== undefined && shouldResume(saved.positionMs, saved.durationMs)) {
@@ -228,6 +232,7 @@ export struct PlayerPage {
     this.isDragging = false;
     this.positionMs = 0;
     this.durationMs = 0;
+    this.fileSize = 0;
     this.lastSavedMs = -1;
     this.pendingSeekMs = -1;
     this.resumeSeekPending = false;
@@ -433,11 +438,32 @@ export struct PlayerPage {
       durationMs: duration,
       updatedAt: Date.now()
     });
+    // History mirrors the resume point, but only for sessions that actually
+    // played: a prepared-but-never-played file must not appear in the list, and
+    // duration 0 / head position are excluded above. The guards at the top of
+    // this method already cover disposed / dragging / resume-seek / restart.
+    if (this.playbackStarted && pos > 0 && duration > 0) {
+      AppContext.historyStore.touch({
+        sourceId: this.params.sourceId,
+        path: this.params.path,
+        name: this.basename(this.params.path),
+        size: this.fileSize,
+        positionMs: pos,
+        durationMs: duration,
+        updatedAt: Date.now()
+      });
+    }
     const now = Date.now();
     if (force || now - this.lastDiskSaveAt >= Limits.PROGRESS_SAVE_INTERVAL_MS) {
       AppContext.progressStore.save();
+      AppContext.historyStore.save();
       this.lastDiskSaveAt = now;
     }
+  }
+
+  private basename(path: string): string {
+    const slash = path.lastIndexOf('/');
+    return slash >= 0 ? path.substring(slash + 1) : path;
   }
 
   // Cycles the video scale through the three modes this SDK exposes. The cycle

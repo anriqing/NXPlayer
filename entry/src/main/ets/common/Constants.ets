@@ -12,6 +12,7 @@ export class Limits {
   static readonly COVER_WIDTH: number = 720;
   static readonly COVER_HEIGHT: number = 405;
   static readonly PROGRESS_MAX_ENTRIES: number = 5000;
+  static readonly HISTORY_MAX_ENTRIES: number = 300;
   static readonly PROGRESS_SAVE_INTERVAL_MS: number = 5000;
   static readonly RESUME_MIN_POS_MS: number = 10000;
   static readonly RESUME_END_MARGIN_MS: number = 30000;

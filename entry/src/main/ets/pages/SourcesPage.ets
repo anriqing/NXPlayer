@@ -125,6 +125,12 @@ export struct SourcesPage {
       console.warn(`删除来源: 删除封面失败: ${e}`);
     }
     try {
+      AppContext.historyStore.removeBySource(id);
+      AppContext.historyStore.save();
+    } catch (e) {
+      console.warn(`删除来源: 删除播放历史失败: ${e}`);
+    }
+    try {
       AppContext.sourceStore.remove(id);
     } catch (e) {
       console.warn(`删除来源: 写入来源列表失败: ${e}`);
@@ -140,7 +146,15 @@ export struct SourcesPage {
       Column() {
         Row({ space: 8 }) {
           Text('来源').fontSize(24).fontWeight(FontWeight.Bold).layoutWeight(1)
-          Button('最近添加').onClick(() => this.pathStack.pushPath({ name: Routes.RECENT }))
+          // Compact secondary actions so all three fit on a narrow phone.
+          Button('历史')
+            .fontSize(12)
+            .height(28)
+            .onClick(() => this.pathStack.pushPath({ name: Routes.HISTORY }))
+          Button('最近添加')
+            .fontSize(12)
+            .height(28)
+            .onClick(() => this.pathStack.pushPath({ name: Routes.RECENT }))
           Button('+ 添加').onClick(() => this.showEdit = true)
         }
         .width('100%')

@@ -8,6 +8,7 @@ import { LibraryStore } from '../service/library/LibraryStore';
 import { ThumbnailService } from '../service/thumb/ThumbnailService';
 import { CoverService } from '../service/thumb/CoverService';
 import { ProgressStore } from '../service/play/ProgressStore';
+import { HistoryStore } from '../service/play/HistoryStore';
 
 // Process-wide service locator. EntryAbility.onCreate calls init() before any
 // page loads. Default instances exist only so the statics satisfy strict
@@ -21,6 +22,7 @@ export class AppContext {
   static thumb: ThumbnailService = new ThumbnailService();
   static cover: CoverService = new CoverService();
   static progressStore: ProgressStore = new ProgressStore('');
+  static historyStore: HistoryStore = new HistoryStore('');
 
   static init(context: common.UIAbilityContext): void {
     AppContext.ctx = context;
@@ -41,6 +43,8 @@ export class AppContext {
     AppContext.libraryStore = new LibraryStore();
     AppContext.progressStore = new ProgressStore(`${files}/progress.json`);
     AppContext.progressStore.load();
+    AppContext.historyStore = new HistoryStore(`${files}/history.json`);
+    AppContext.historyStore.load();
     AppContext.thumb = new ThumbnailService();
     AppContext.thumb.configure(context.cacheDir);
     AppContext.cover = new CoverService();

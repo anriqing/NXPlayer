@@ -73,6 +73,12 @@ export struct SettingsPage {
       console.warn(`删除来源: 删除封面失败: ${e}`);
     }
     try {
+      AppContext.historyStore.removeBySource(id);
+      AppContext.historyStore.save();
+    } catch (e) {
+      console.warn(`删除来源: 删除播放历史失败: ${e}`);
+    }
+    try {
       AppContext.sourceStore.remove(id);
     } catch (e) {
       console.warn(`删除来源: 写入来源列表失败: ${e}`);

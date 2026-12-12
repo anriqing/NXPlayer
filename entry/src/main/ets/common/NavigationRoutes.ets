@@ -5,7 +5,8 @@ export enum Routes {
   BROWSE = 'browse',
   RECENT = 'recent',
   PLAYER = 'player',
-  SETTINGS = 'settings'
+  SETTINGS = 'settings',
+  HISTORY = 'history'
 }
 
 export interface BrowseParams {

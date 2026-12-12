@@ -106,11 +106,14 @@ export struct PlayerPage {
             }
           } else if (state === 'playing') {
             this.playing = true;
-          } else if (state === 'paused' || state === 'completed') {
+            AppContext.thumb.setPlayerPlaying(true);
+          } else if (state === 'paused' || state === 'completed' || state === 'released') {
             this.playing = false;
+            AppContext.thumb.setPlayerPlaying(false);
           }
         },
         onError: (message: string) => {
+          AppContext.thumb.setPlayerPlaying(false);
           this.error = message;
         }
       };
@@ -152,6 +155,8 @@ export struct PlayerPage {
   }
 
   aboutToDisappear(): void {
+    // Playback is over for this page; let queued thumbnail jobs run unimpeded.
+    AppContext.thumb.setPlayerPlaying(false);
     // Stop holding the screen on; runs while `disposed` is still false so the
     // guard below lets the call through.
     this.setKeepScreenOn(false);

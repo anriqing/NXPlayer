@@ -42,6 +42,7 @@ export class AppContext {
     AppContext.progressStore = new ProgressStore(`${files}/progress.json`);
     AppContext.progressStore.load();
     AppContext.thumb = new ThumbnailService();
+    AppContext.thumb.configure(context.cacheDir);
     AppContext.cover = new CoverService();
   }
 }

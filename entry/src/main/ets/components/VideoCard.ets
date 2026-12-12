@@ -1,23 +1,37 @@
 import { MediaItem } from '../model/Types';
 import { TimeFormat } from '../utils/TimeFormat';
 import { MediaSource } from '../service/media/MediaSource';
+import { AppContext } from '../common/AppContext';
 
-// Grid tile for a single directory entry. thumbUri is left empty for now
-// (thumbnail loading arrives in a later task); source/isNew are accepted so
-// later tasks can extend behavior without changing call sites.
+// Grid tile for a single directory entry. aboutToAppear kicks off a background
+// thumbnail request; the cache serves repeat visits immediately, otherwise the
+// card keeps its placeholder until the serial pipeline delivers a frame.
 @Component
 export struct VideoCard {
   item: MediaItem = { sourceId: '', path: '', name: '', size: 0, isDir: false, playable: false };
+  // Kept for call-site compatibility; the resolved path lives in localThumb.
   thumbUri: string = '';
   isNew: boolean = false;
   source: MediaSource | undefined = undefined;
   onOpen: () => void = () => {};
+  @State localThumb: string = '';
+
+  aboutToAppear(): void {
+    if (this.item.isDir || this.source === undefined) {
+      return;
+    }
+    AppContext.thumb.request(this.source, this.item, (path: string) => {
+      this.localThumb = path;
+    }).catch((err: Error) => {
+      console.warn(`请求缩略图失败: ${err.message}`);
+    });
+  }
 
   build() {
     Column() {
       Stack({ alignContent: Alignment.Center }) {
-        if (this.thumbUri !== '') {
-          Image(this.thumbUri).width('100%').height('100%').objectFit(ImageFit.Cover)
+        if (this.localThumb !== '') {
+          Image(this.localThumb).width('100%').height('100%').objectFit(ImageFit.Cover)
         } else {
           Column() {
             Text(this.item.isDir ? '📁' : '🎬').fontSize(36)

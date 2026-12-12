@@ -2,6 +2,7 @@ import atomicJsonFileTest from './AtomicJsonFile.test';
 import frameExtractorTest from './FrameExtractor.test';
 import hashTest from './Hash.test';
 import localHttpServerTest from './LocalHttpServer.test';
+import smbExtractorTest from './SmbExtractor.test';
 import smbSpikeTest from './SmbSpike.test';
 import sourceStoreTest from './SourceStore.test';
 
@@ -10,6 +11,7 @@ export default function testsuite() {
   frameExtractorTest();
   hashTest();
   localHttpServerTest();
+  smbExtractorTest();
   smbSpikeTest();
   sourceStoreTest();
 }

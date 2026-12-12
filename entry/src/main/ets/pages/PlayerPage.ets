@@ -46,6 +46,9 @@ export struct PlayerPage {
   private source: MediaSource | undefined = undefined;
   private currentTarget: PlaybackTarget | undefined = undefined;
   private timer: number = -1;
+  // Auto-hide countdown for the control overlay (only runs while playing and
+  // unlocked). Every control interaction and every re-show restarts it.
+  private controlsTimer: number = -1;
   private disposed: boolean = false;
   // Once the player reports 'playing', a later AVPlayer error is a mid-playback
   // interruption (network drop / file went away) rather than a failed open.
@@ -133,17 +136,29 @@ export struct PlayerPage {
             this.playing = true;
             this.playbackStarted = true;
             AppContext.thumb.setPlayerPlaying(true);
+            this.scheduleControlsHide();
           } else if (state === 'paused' || state === 'completed' || state === 'released') {
             this.playing = false;
             AppContext.thumb.setPlayerPlaying(false);
+            this.clearControlsTimer();
           }
         },
         onError: (message: string) => {
+          if (this.playbackStarted) {
+            // A mid-playback error (typically 5400106: an unsupported audio
+            // track or codec) must not tear down a running video. Warn and go on.
+            this.getUIContext().getPromptAction().showToast({
+              message: '音轨/格式部分不受支持，播放可能不完整'
+            });
+            return;
+          }
           AppContext.thumb.setPlayerPlaying(false);
           this.playing = false;
-          // A drop after playback began is almost always network/file loss; the
-          // raw AVPlayer code means nothing to the user in that case.
-          this.error = this.playbackStarted ? '播放中断：网络或文件不可用' : message;
+          if (message.includes('5400106')) {
+            this.error = '该视频格式/编码不被系统播放器支持（5400106）';
+          } else {
+            this.error = message;
+          }
         }
       };
       await this.engine.prepare(target, callbacks);
@@ -260,6 +275,7 @@ export struct PlayerPage {
       clearInterval(this.timer);
       this.timer = -1;
     }
+    this.clearControlsTimer();
     const target = this.currentTarget;
     this.currentTarget = undefined;
     this.engine.release().then(async () => {
@@ -269,6 +285,34 @@ export struct PlayerPage {
     }).catch((err: Error) => {
       console.warn(`释放播放器失败: ${err.message}`);
     });
+  }
+
+  // Auto-hide the controls after 3s of playback. Only runs while playing and
+  // unlocked: paused or locked sessions keep the overlay up. Idempotent: calling
+  // it again restarts the countdown.
+  private scheduleControlsHide(): void {
+    this.clearControlsTimer();
+    if (!this.showControls || !this.playing || this.locked) {
+      return;
+    }
+    this.controlsTimer = setTimeout(() => {
+      this.controlsTimer = -1;
+      if (this.showControls && this.playing && !this.locked) {
+        this.showControls = false;
+      }
+    }, 3000);
+  }
+
+  private clearControlsTimer(): void {
+    if (this.controlsTimer >= 0) {
+      clearTimeout(this.controlsTimer);
+      this.controlsTimer = -1;
+    }
+  }
+
+  // Any interaction with a control keeps the overlay on screen a little longer.
+  private touchControls(): void {
+    this.scheduleControlsHide();
   }
 
   private jump(deltaMs: number): void {
@@ -482,8 +526,10 @@ export struct PlayerPage {
         // Transparent, full-size gesture layer above the XComponent: the surface
         // consumes touch events, so taps and drags must be captured by an
         // overlay. It stays below the controls/error overlays, so buttons get
-        // taps first and this layer only sees the empty areas.
-        Stack() {
+        // taps first and this layer only sees the empty areas. A Column (rather
+        // than an empty Stack) is hit-testable even with no children, so the
+        // gestures below receive touches once the controls auto-hide.
+        Column() {
         }
           .width('100%').height('100%')
           .backgroundColor('#01000000')
@@ -508,6 +554,11 @@ export struct PlayerPage {
                   .onAction(() => {
                     if (!this.locked) {
                       this.showControls = !this.showControls;
+                      if (this.showControls) {
+                        this.scheduleControlsHide();
+                      } else {
+                        this.clearControlsTimer();
+                      }
                     }
                   })
               ),
@@ -621,6 +672,7 @@ export struct PlayerPage {
             locked: this.locked,
             onBack: () => this.pathStack.pop(),
             onTogglePlay: () => {
+              this.touchControls();
               // `playing` is derived from AVPlayer stateChange events; just
               // issue the command and let the engine state drive the icon.
               if (this.playing) {
@@ -631,28 +683,53 @@ export struct PlayerPage {
               }
             },
             onSeek: (ms: number) => {
+              this.touchControls();
               this.engine.seek(ms).catch((err: Error) => {
                 console.warn(`seek 失败: ${err.message}`);
               });
               this.positionMs = ms;
             },
             onSeekStateChange: (dragging: boolean) => {
+              this.touchControls();
               this.isDragging = dragging;
             },
-            onJump: (deltaMs: number) => this.jump(deltaMs),
+            onJump: (deltaMs: number) => {
+              this.touchControls();
+              this.jump(deltaMs);
+            },
             onSpeed: (speed: number) => {
+              this.touchControls();
               // Toggle between normal speed and the requested rate.
               this.speed = this.speed === 1 ? speed : 1;
               this.engine.setSpeed(this.speed).catch((err: Error) => {
                 console.warn(`设置倍速失败: ${err.message}`);
               });
             },
-            onScale: () => this.cycleScale(),
+            onScale: () => {
+              this.touchControls();
+              this.cycleScale();
+            },
             onLock: () => {
               this.locked = !this.locked;
+              if (this.locked) {
+                this.clearControlsTimer();
+              } else {
+                // Coming out of lock, keep the full controls visible briefly.
+                this.showControls = true;
+                this.scheduleControlsHide();
+              }
             },
             onMore: () => {
+              this.touchControls();
               this.showMore = !this.showMore;
+            },
+            onBackgroundTap: () => {
+              // Tapping empty space hides the overlay unless locked. When hidden
+              // the gesture layer beneath receives the touches.
+              if (!this.locked) {
+                this.showControls = false;
+                this.clearControlsTimer();
+              }
             }
           })
         }

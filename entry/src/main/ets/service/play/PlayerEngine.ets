@@ -44,6 +44,12 @@ export class PlayerEngine {
     const player = await media.createAVPlayer();
     this.player = player;
     player.on('stateChange', (state: media.AVPlayerState) => {
+      // videoScaleType is writable from 'prepared' on. Apply FIT before the page
+      // is notified, because its 'prepared' handler may call play() immediately;
+      // a later manual scale cycle still overrides this.
+      if (state === 'prepared') {
+        player.videoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT;
+      }
       callbacks.onState(state);
       if (state === 'initialized') {
         // Wait for the surface before preparing; if it is already known, bind it

@@ -20,6 +20,7 @@ export struct PlayerControls {
   onScale: () => void = () => {};
   onLock: () => void = () => {};
   onMore: () => void = () => {};
+  onBackgroundTap: () => void = () => {};
 
   build() {
     Column() {
@@ -61,5 +62,6 @@ export struct PlayerControls {
     .width('100%').height('100%')
     .justifyContent(this.locked ? FlexAlign.Center : FlexAlign.Start)
     .backgroundColor('#66000000')
+    .onClick(() => this.onBackgroundTap())
   }
 }

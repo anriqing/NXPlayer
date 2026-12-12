@@ -20,6 +20,7 @@ export class LocalHttpServer {
   private currentPort: number = 0;
   private seq: number = 0;
   private active: number = 0;
+  private idleTimer: number = -1;
   private decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
 
   port(): number {
@@ -104,10 +105,28 @@ export class LocalHttpServer {
     });
     client.on('close', () => {
       this.active = Math.max(0, this.active - 1);
+      this.scheduleIdleStop();
     });
     client.on('error', (err: BusinessError) => {
       client.close().catch(() => {});
     });
+  }
+
+  private scheduleIdleStop(): void {
+    // Never start the countdown while a stream is still open; long video
+    // ranges must not be cut mid-transfer.
+    if (this.active > 0) {
+      return;
+    }
+    if (this.idleTimer >= 0) {
+      clearTimeout(this.idleTimer);
+    }
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = -1;
+      if (this.active === 0) {
+        this.stop().catch(() => {});
+      }
+    }, 30000);
   }
 
   private concat(a: Uint8Array, b: Uint8Array): Uint8Array {
@@ -209,6 +228,10 @@ export class LocalHttpServer {
   }
 
   async stop(): Promise<void> {
+    if (this.idleTimer >= 0) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = -1;
+    }
     if (this.server !== undefined) {
       await this.server.close();
       this.server = undefined;

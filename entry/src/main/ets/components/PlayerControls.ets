@@ -1,5 +1,12 @@
 import { TimeFormat } from '../utils/TimeFormat';
 
+// Playback rates offered by the speed menu.
+const SPEED_OPTIONS: number[] = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+function speedLabel(value: number): string {
+  return value === 1 ? '1.0×' : `${value}×`;
+}
+
 // Translucent overlay for the player: title/back bar, a seek slider flanked by
 // elapsed/total labels, and the central transport buttons. All behavior is
 // delegated to the callbacks so the page owns engine state. When locked, every
@@ -11,6 +18,8 @@ export struct PlayerControls {
   @Prop durationMs: number = 1;
   @Prop playing: boolean = false;
   @Prop locked: boolean = false;
+  @Prop currentSpeed: number = 1;
+  @State showSpeedMenu: boolean = false;
   onBack: () => void = () => {};
   onTogglePlay: () => void = () => {};
   onSeek: (ms: number) => void = () => {};
@@ -32,10 +41,26 @@ export struct PlayerControls {
           Text(this.title).fontSize(16).fontColor(Color.White).layoutWeight(1)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           Button('锁').onClick(() => this.onLock())
-          Button('倍速').onClick(() => this.onSpeed(1.5))
+          Button('倍速').onClick(() => this.showSpeedMenu = !this.showSpeedMenu)
           Button('比例').onClick(() => this.onScale())
           Button('⋮').onClick(() => this.onMore())
         }.width('100%').padding(12)
+        if (this.showSpeedMenu) {
+          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
+            ForEach(SPEED_OPTIONS, (value: number) => {
+              Button(speedLabel(value))
+                .fontSize(13)
+                .backgroundColor(this.currentSpeed === value ? '#2a7' : '#33FFFFFF')
+                .margin(4)
+                .onClick(() => {
+                  this.showSpeedMenu = false;
+                  this.onSpeed(value);
+                })
+            }, (value: number) => String(value))
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12 })
+        }
         Blank()
         Row({ space: 8 }) {
           Text(TimeFormat.duration(this.positionMs)).fontSize(12).fontColor(Color.White)

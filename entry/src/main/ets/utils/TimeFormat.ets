@@ -30,6 +30,15 @@ export class TimeFormat {
     return `${m}:${pad2(s)}`;
   }
 
+  // Local calendar date as YYYY-MM-DD; empty for missing/invalid timestamps.
+  static date(ts: number): string {
+    if (!Number.isFinite(ts) || ts <= 0) {
+      return '';
+    }
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
   static groupFor(ts: number, now: number): TimeGroup {
     const todayStart = startOfDay(now);
     if (ts >= todayStart) {

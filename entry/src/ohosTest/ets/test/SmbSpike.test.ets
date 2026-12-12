@@ -62,10 +62,10 @@ function logParam(params: Record<string, string>, key: string): void {
   }
 }
 
-// The password is never logged; only whether one was provided.
-function logPasswordPresence(params: Record<string, string>): void {
-  const present = param(params, 'password') !== '';
-  log(`passwordPresent=${present}`);
+// Credential values (user, password) are never logged; only presence.
+function logPresence(params: Record<string, string>, key: string): void {
+  const present = param(params, key) !== '';
+  log(`${key}Present=${present}`);
 }
 
 function hasPreferredExtension(name: string): boolean {
@@ -199,9 +199,9 @@ async function runSpike(): Promise<void> {
   logParam(params, 'share');
   logParam(params, 'port');
   logParam(params, 'root');
-  logParam(params, 'user');
+  logPresence(params, 'user');
   logParam(params, 'soak');
-  logPasswordPresence(params);
+  logPresence(params, 'password');
 
   const host = param(params, 'host');
   const share = param(params, 'share');

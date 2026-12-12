@@ -74,4 +74,9 @@ export interface ScanResult {
   entries: MediaItem[];
   truncated: boolean;
   timedOut?: boolean;
+  // Number of directory listings that threw during the scan.
+  listErrors?: number;
+  // True when the root listing failed and no directory was listed at all;
+  // callers must not treat such a result as a complete scan.
+  failed?: boolean;
 }

@@ -47,6 +47,7 @@ export struct RecentAddedPage {
   @State scanning: boolean = false;
   @State scannedCount: number = 0;
   @State partial: boolean = false;
+  @State scanFailed: boolean = false;
   // Long-press action sheet + cover picker share the same selected entry.
   @State selected: RecentEntry | undefined = undefined;
   @State detailsVisible: boolean = false;
@@ -59,6 +60,9 @@ export struct RecentAddedPage {
   private scanGen: number = 0;
   private indexStore: RecentIndexStore = new RecentIndexStore('');
   private mediaSources: Map<string, MediaSource> = new Map();
+  // Sources whose on-disk index was corrupt; the next scan must be a full
+  // baseline rebuild (never an incremental merge over an empty index).
+  private rebuildNeeded: Set<string> = new Set();
 
   aboutToAppear(): void {
     this.sources = AppContext.sourceStore.list().filter((s) => s.enabled);
@@ -85,11 +89,28 @@ export struct RecentAddedPage {
   private reloadCache(): void {
     const all: RecentEntry[] = [];
     for (const source of this.visibleSources()) {
-      all.push(...this.indexStore.load(source.id));
+      const loaded = this.indexStore.load(source.id);
+      if (loaded.corrupted) {
+        this.scheduleRebuild(source.id);
+      }
+      all.push(...loaded.entries);
     }
     const visible = visibleEntries(all, undefined, Date.now(), 0);
     visible.sort((a, b) => (b.modified ?? b.firstSeen) - (a.modified ?? a.firstSeen));
     this.entries = visible;
+  }
+
+  // A corrupt index was backed up by the store. Reset the source's baseline so
+  // the next scan rebuilds it from a full listing instead of marking every
+  // cached entry new or missing.
+  private scheduleRebuild(sourceId: string): void {
+    this.rebuildNeeded.add(sourceId);
+    const stored = AppContext.sourceStore.get(sourceId);
+    if (stored !== undefined) {
+      stored.baselineDone = false;
+      stored.baselineAt = undefined;
+      AppContext.sourceStore.update(stored);
+    }
   }
 
   private async scan(full: boolean): Promise<void> {
@@ -99,23 +120,32 @@ export struct RecentAddedPage {
     const gen = ++this.scanGen;
     this.scanning = true;
     this.partial = false;
+    this.scanFailed = false;
     this.scannedCount = 0;
     try {
       for (const source of this.visibleSources()) {
         if (gen !== this.scanGen || token.cancelled) {
           return;
         }
-        const recentlyTriedPartial = !full && !source.baselineDone &&
-          source.lastScanAt > 0 && Date.now() - source.lastScanAt < PARTIAL_RETRY_MS;
-        const skip = recentlyTriedPartial || (!full && source.baselineDone &&
-          Date.now() - source.lastScanAt < Limits.INCREMENTAL_MIN_INTERVAL_MS);
+        // A source with a corrupt index must never be skipped: it needs a full
+        // baseline rebuild regardless of the retry/incremental windows.
+        const forced = this.rebuildNeeded.has(source.id);
+        const current = AppContext.sourceStore.get(source.id) ?? source;
+        const recentlyTriedPartial = !full && !forced && !current.baselineDone &&
+          current.lastScanAt > 0 && Date.now() - current.lastScanAt < PARTIAL_RETRY_MS;
+        const skip = !forced && (recentlyTriedPartial || (!full && current.baselineDone &&
+          Date.now() - current.lastScanAt < Limits.INCREMENTAL_MIN_INTERVAL_MS));
         if (skip) {
           continue;
         }
         const base = this.scannedCount;
-        await this.scanOne(source, token, (count: number) => {
+        const rebuilt = await this.scanOne(source, token, (count: number) => {
           this.scannedCount = base + count;
         });
+        // Keep the forced flag on failure so the next scan retries the baseline.
+        if (forced && rebuilt) {
+          this.rebuildNeeded.delete(source.id);
+        }
       }
     } catch (e) {
       console.error(`RecentAddedPage: scan failed: ${e}`);
@@ -127,7 +157,7 @@ export struct RecentAddedPage {
     }
   }
 
-  private async scanOne(source: Source, token: ScanToken, onProgress: (count: number) => void): Promise<void> {
+  private async scanOne(source: Source, token: ScanToken, onProgress: (count: number) => void): Promise<boolean> {
     const credential = await AppContext.credentials.get(source.id);
     let cred: SmbCredential;
     if (credential === undefined) {
@@ -139,19 +169,29 @@ export struct RecentAddedPage {
     try {
       mediaSource = await MediaSourceFactory.create(source, AppContext.httpServer, cred);
     } catch (e) {
-      return;
+      return false;
     }
     if (token.cancelled) {
-      return;
+      return false;
     }
     this.mediaSources.set(source.id, mediaSource);
-    const baselineMode = !source.baselineDone;
+    // Read the current stored source: a corrupt index may have just reset its
+    // baseline flags, and this page's `source` snapshot would still say done.
+    const current = AppContext.sourceStore.get(source.id);
+    const baselineMode = current === undefined ? !source.baselineDone : !current.baselineDone;
     // Capture the start time before scanning so merged entries get
     // firstSeen = scanStart, then set baselineAt strictly after it below.
     const scanStart = Date.now();
     const result = await scanAll(new MediaScanSource(mediaSource), token, onProgress);
     if (token.cancelled) {
-      return;
+      return false;
+    }
+    if (result.failed === true) {
+      // The root listing failed, so nothing was learned about the tree. Keep
+      // the cached index and the source's scan/baseline fields untouched; a
+      // later retry must start from the same state.
+      this.scanFailed = true;
+      return false;
     }
     // Truncation or timeout means the tree was not fully visited; the merge
     // must not mark unseen entries missing, and the source must not be marked
@@ -168,10 +208,9 @@ export struct RecentAddedPage {
       baselineMode: baselineMode,
       partial: partial
     };
-    const merged = mergeEntries(this.indexStore.load(source.id), input, now);
+    const merged = mergeEntries(this.indexStore.load(source.id).entries, input, now);
     this.indexStore.save(source.id, merged);
-    const stored = AppContext.sourceStore.get(source.id);
-    const target = stored === undefined ? source : stored;
+    const target = current === undefined ? source : current;
     // lastScanAt advances even for partial scans so a chronically timing-out
     // source is not rescanned on every page appearance.
     target.lastScanAt = now;
@@ -181,6 +220,7 @@ export struct RecentAddedPage {
       target.baselineAt = Math.max(now, scanStart + 1);
     }
     AppContext.sourceStore.update(target);
+    return true;
   }
 
   private open(entry: RecentEntry): void {
@@ -284,7 +324,7 @@ export struct RecentAddedPage {
   }
 
   private hideEntry(entry: RecentEntry): void {
-    const list = this.indexStore.load(entry.sourceId);
+    const list = this.indexStore.load(entry.sourceId).entries;
     for (const e of list) {
       if (e.key === entry.key) {
         e.hidden = true;
@@ -398,6 +438,9 @@ export struct RecentAddedPage {
             })
           if (this.partial) {
             Text('扫描未完成').fontSize(12).fontColor('#c80')
+          }
+          if (this.scanFailed) {
+            Text('扫描失败，请重试').fontSize(12).fontColor('#c33')
           }
           Blank()
           if (this.scanning) {

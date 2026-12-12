@@ -788,6 +788,7 @@ export struct PlayerPage {
             durationMs: this.durationMs,
             playing: this.playing,
             locked: this.locked,
+            currentSpeed: this.speed,
             onBack: () => this.pathStack.pop(),
             onTogglePlay: () => {
               this.touchControls();
@@ -817,9 +818,8 @@ export struct PlayerPage {
             },
             onSpeed: (speed: number) => {
               this.touchControls();
-              // Toggle between normal speed and the requested rate.
-              this.speed = this.speed === 1 ? speed : 1;
-              this.engine.setSpeed(this.speed).catch((err: Error) => {
+              this.speed = speed;
+              this.engine.setSpeed(speed).catch((err: Error) => {
                 console.warn(`设置倍速失败: ${err.message}`);
               });
             },

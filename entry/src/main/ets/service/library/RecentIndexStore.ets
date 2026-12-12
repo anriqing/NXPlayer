@@ -5,6 +5,13 @@ import { AtomicJsonFile } from '../../utils/AtomicJsonFile';
 // One JSON file per source under files/recent. Kept in a separate module from
 // RecentAddedIndex so the pure merge/group logic stays free of file I/O (the
 // local unit test bundle imports that module).
+export interface RecentIndexLoad {
+  entries: RecentEntry[];
+  // True when the file existed but could not be parsed; the caller must rebuild
+  // the source's baseline instead of merging an empty index.
+  corrupted: boolean;
+}
+
 export class RecentIndexStore {
   private dir: string;
 
@@ -12,27 +19,27 @@ export class RecentIndexStore {
     this.dir = dir;
   }
 
-  // A corrupt index is renamed to <file>.bak (not overwritten) and treated as
-  // empty, so the source's baseline metadata survives and one bad write cannot
-  // brick the timeline. The next scan rebuilds the index from scratch.
-  load(sourceId: string): RecentEntry[] {
+  // A corrupt index is renamed to <file>.bak (not overwritten) and reported as
+  // empty + corrupted, so the source's baseline metadata survives and one bad
+  // write cannot brick the timeline. The caller must schedule a baseline rebuild.
+  load(sourceId: string): RecentIndexLoad {
     const path = `${this.dir}/${sourceId}.json`;
     try {
       if (!fs.accessSync(path)) {
-        return [];
+        return { entries: [], corrupted: false };
       }
       const parsed = JSON.parse(fs.readTextSync(path)) as RecentEntry[];
       if (!Array.isArray(parsed)) {
         throw new Error('recent index is not an array');
       }
-      return parsed;
+      return { entries: parsed, corrupted: false };
     } catch (e) {
       try {
         fs.renameSync(path, `${path}.bak`);
       } catch (e2) {
         // The file may have vanished between read and rename; nothing to keep.
       }
-      return [];
+      return { entries: [], corrupted: true };
     }
   }
 

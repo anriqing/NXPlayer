@@ -24,6 +24,9 @@ export async function scanAll(source: ScanSource, token: ScanToken, onProgress: 
   const entries: MediaItem[] = [];
   let truncated = false;
   let timedOut = false;
+  let listErrors = 0;
+  let listedDirs = 0;
+  let rootFailed = false;
   const deadline = Date.now() + Limits.SCAN_TIMEOUT_MS;
   while (queue.length > 0) {
     if (token.cancelled) {
@@ -40,7 +43,14 @@ export async function scanAll(source: ScanSource, token: ScanToken, onProgress: 
     let children: MediaItem[] = [];
     try {
       children = await source.list(dir);
+      listedDirs++;
     } catch (e) {
+      // A single unreadable subdirectory is skipped; a failed root means the
+      // scan proved nothing about the tree and must be reported as failed.
+      listErrors++;
+      if (dir === '') {
+        rootFailed = true;
+      }
       continue;
     }
     for (const child of children) {
@@ -68,5 +78,12 @@ export async function scanAll(source: ScanSource, token: ScanToken, onProgress: 
       break;
     }
   }
-  return { entries: entries, truncated: truncated, timedOut: timedOut };
+  const failed = rootFailed && listedDirs === 0;
+  return {
+    entries: entries,
+    truncated: truncated,
+    timedOut: timedOut,
+    listErrors: listErrors,
+    failed: failed
+  };
 }

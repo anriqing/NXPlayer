@@ -34,6 +34,18 @@ export struct VideoCard {
     return AppContext.cover.coverUri(`${this.item.sourceId}${String.fromCharCode(0)}${this.item.path}`);
   }
 
+  // Subtitle under the title: folder, or "size · date" when mtime is known.
+  private subtitle(): string {
+    if (this.item.isDir) {
+      return '文件夹';
+    }
+    const size = `${(this.item.size / 1048576).toFixed(0)} MB`;
+    if (this.item.mtime !== undefined && this.item.mtime > 0) {
+      return `${size} · ${TimeFormat.date(this.item.mtime)}`;
+    }
+    return size;
+  }
+
   aboutToAppear(): void {
     if (this.item.isDir || !this.item.playable || this.source === undefined) {
       return;
@@ -84,8 +96,9 @@ export struct VideoCard {
 
       Text(this.item.name).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%').margin({ top: 6 })
-      Text(this.item.isDir ? '文件夹' : `${(this.item.size / 1048576).toFixed(0)} MB`)
-        .fontSize(11).fontColor('#888').width('100%')
+      Text(this.subtitle())
+        .fontSize(11).fontColor('#888').width('100%').maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
     .onClick(() => this.onOpen())

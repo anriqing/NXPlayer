@@ -7,10 +7,12 @@ import { AtomicJsonFile } from '../../utils/AtomicJsonFile';
 import { sha1Hex } from '../../utils/Hash';
 import { Limits, Paths } from '../../common/Constants';
 
-// Custom frame covers for library items. A cover is a 16:9 JPEG cropped from a
-// video frame and keyed by "<sourceId><NUL><path>" (the same key LibraryStore,
-// ProgressStore and ThumbnailService use). The index lives next to the files so
-// covers survive restarts; the index entry points at the JPEG on disk.
+// Custom frame covers for library items. A cover is a JPEG of a video frame,
+// scaled down to a 720px longest side with its aspect ratio preserved (so
+// vertical video is not stretched or cropped) and keyed by
+// "<sourceId><NUL><path>" (the same key LibraryStore, ProgressStore and
+// ThumbnailService use). The index lives next to the files so covers survive
+// restarts; the index entry points at the JPEG on disk.
 // Intentionally does not import AppContext: AppContext constructs this service,
 // so configure() hands it the files directory instead (avoids an import cycle).
 export class CoverService {
@@ -66,10 +68,11 @@ export class CoverService {
     }
   }
 
-  // Extracts the frame at positionMs, center-crops it to 16:9, scales it to the
-  // cover size, packs it as JPEG and stores it under <covers>/<sha1(key)>.jpg.
-  // The JPEG is written to a temp file and renamed so a crash mid-write cannot
-  // leave a truncated image under the final name.
+  // Extracts the frame at positionMs (FrameExtractor already preserves the
+  // aspect ratio and caps the longest side at 720), packs it as JPEG and stores
+  // it under <covers>/<sha1(key)>-<updatedAt>.jpg. The JPEG is written to a temp
+  // file and renamed so a crash mid-write cannot leave a truncated image under
+  // the final name.
   async setCover(key: string, source: MediaSource, path: string, positionMs: number): Promise<void> {
     const dir = this.dir();
     if (dir === '') {
@@ -79,22 +82,6 @@ export class CoverService {
     let pixelMap: image.PixelMap | undefined = undefined;
     try {
       pixelMap = await FrameExtractor.frame(target, positionMs, Limits.COVER_WIDTH, Limits.COVER_HEIGHT);
-      const info = await pixelMap.getImageInfo();
-      const ratio = Limits.COVER_WIDTH / Limits.COVER_HEIGHT;
-      let cw = info.size.width;
-      let ch = Math.floor(cw / ratio);
-      if (ch > info.size.height) {
-        ch = info.size.height;
-        cw = Math.floor(ch * ratio);
-      }
-      const x = Math.floor((info.size.width - cw) / 2);
-      const y = Math.floor((info.size.height - ch) / 2);
-      if (cw !== info.size.width || ch !== info.size.height) {
-        await pixelMap.crop({ x: x, y: y, size: { width: cw, height: ch } });
-      }
-      if (cw !== Limits.COVER_WIDTH || ch !== Limits.COVER_HEIGHT) {
-        await pixelMap.scale(Limits.COVER_WIDTH / cw, Limits.COVER_HEIGHT / ch);
-      }
       const packer = image.createImagePacker();
       let data: ArrayBuffer;
       try {

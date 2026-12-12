@@ -208,13 +208,16 @@ export struct CoverPickerDialog {
         Text(this.hint).fontSize(11).fontColor('#c80')
       }
       if (this.preview !== undefined) {
-        Image(this.preview).width('100%').aspectRatio(16 / 9).objectFit(ImageFit.Cover)
+        // Contain keeps the source aspect ratio, so a vertical preview is shown
+        // whole against the dark backing instead of being cropped to 16:9.
+        Image(this.preview).width('100%').aspectRatio(16 / 9)
+          .objectFit(ImageFit.Contain).backgroundColor('#111111')
       } else {
         Column() {
           LoadingProgress().width(36).height(36)
         }
         .width('100%').aspectRatio(16 / 9).justifyContent(FlexAlign.Center)
-        .backgroundColor('#222222')
+        .backgroundColor('#111111')
       }
       Row({ space: 8 }) {
         Text(format(this.positionMs)).fontSize(12)

@@ -1,24 +1,29 @@
 import { media } from '@kit.MediaKit';
 import { image } from '@kit.ImageKit';
 import { PlaybackTarget, TargetKind } from './MediaSource';
+import { withTimeout } from '../../utils/Async';
+import { Limits } from '../../common/Constants';
 
 // Extracts metadata and single frames from a playback target. Local files are
 // read through fd-based extractors; SMB entries arrive as HTTP targets pointing
 // at the local proxy, so the URL source path is used for them. Every extractor
-// is released in finally so failed probes never leak native resources.
+// is released in finally so failed probes never leak native resources, and each
+// native call is bounded so a slow file cannot hang its caller indefinitely.
 export class FrameExtractor {
   // Duration in milliseconds, or 0 when the metadata has none.
   static async duration(target: PlaybackTarget): Promise<number> {
     const extractor = await media.createAVMetadataExtractor();
     try {
-      if (target.kind === TargetKind.HTTP) {
-        await extractor.setUrlSource(target.url);
-      } else {
-        extractor.fdSrc = { fd: target.fd };
-      }
-      const meta = await extractor.fetchMetadata();
-      const value = meta.duration === undefined ? 0 : Number(meta.duration);
-      return Number.isFinite(value) ? value : 0;
+      return await withTimeout((async (): Promise<number> => {
+        if (target.kind === TargetKind.HTTP) {
+          await extractor.setUrlSource(target.url);
+        } else {
+          extractor.fdSrc = { fd: target.fd };
+        }
+        const meta = await extractor.fetchMetadata();
+        const value = meta.duration === undefined ? 0 : Number(meta.duration);
+        return Number.isFinite(value) ? value : 0;
+      })(), Limits.DURATION_TIMEOUT_MS, '读取时长');
     } finally {
       // Await so the fd is fully released before the caller reuses it (e.g.
       // duration() then frame() on the same PlaybackTarget).
@@ -30,17 +35,25 @@ export class FrameExtractor {
     }
   }
 
+  // Returns the frame at positionMs at the video's original size, then scales it
+  // down (never up) so its longest side is at most max(width, height). Asking
+  // the SDK for a fixed width/height would stretch non-16:9 (e.g. vertical)
+  // video, so the size request is left empty and the aspect ratio is preserved.
   static async frame(target: PlaybackTarget, positionMs: number, width: number,
     height: number): Promise<image.PixelMap> {
     const timeUs = Math.max(0, positionMs) * 1000;
+    // Empty params: omit width/height so the SDK returns the frame at its
+    // original size. A fixed size request would distort the aspect ratio.
+    const params: media.PixelMapParams = {};
+    let pixelMap: image.PixelMap;
     if (target.kind === TargetKind.HTTP) {
       const extractor = await media.createAVMetadataExtractor();
       try {
-        await extractor.setUrlSource(target.url);
-        return await extractor.fetchFrameByTime(timeUs, media.AVImageQueryOptions.AV_IMAGE_QUERY_CLOSEST, {
-          width: width,
-          height: height
-        });
+        pixelMap = await withTimeout((async (): Promise<image.PixelMap> => {
+          await extractor.setUrlSource(target.url);
+          return extractor.fetchFrameByTime(timeUs,
+            media.AVImageQueryOptions.AV_IMAGE_QUERY_CLOSEST, params);
+        })(), Limits.FRAME_TIMEOUT_MS, '取帧');
       } finally {
         try {
           await extractor.release();
@@ -48,20 +61,39 @@ export class FrameExtractor {
           // A failed release must not mask the extracted frame.
         }
       }
-    }
-    const generator = await media.createAVImageGenerator();
-    try {
-      generator.fdSrc = { fd: target.fd };
-      return await generator.fetchFrameByTime(timeUs, media.AVImageQueryOptions.AV_IMAGE_QUERY_CLOSEST, {
-        width: width,
-        height: height
-      });
-    } finally {
+    } else {
+      const generator = await media.createAVImageGenerator();
       try {
-        await generator.release();
-      } catch (e) {
-        // A failed release must not mask the extracted frame.
+        pixelMap = await withTimeout((async (): Promise<image.PixelMap> => {
+          generator.fdSrc = { fd: target.fd };
+          return generator.fetchFrameByTime(timeUs,
+            media.AVImageQueryOptions.AV_IMAGE_QUERY_CLOSEST, params);
+        })(), Limits.FRAME_TIMEOUT_MS, '取帧');
+      } finally {
+        try {
+          await generator.release();
+        } catch (e) {
+          // A failed release must not mask the extracted frame.
+        }
       }
+    }
+    try {
+      const info = await pixelMap.getImageInfo();
+      const maxDim = Math.max(width, height);
+      const longest = Math.max(info.size.width, info.size.height);
+      const scale = Math.min(1, maxDim / longest);
+      if (scale < 1) {
+        await pixelMap.scale(scale, scale);
+      }
+      return pixelMap;
+    } catch (e) {
+      // Never leak the decoded frame if measuring/scaling it fails.
+      try {
+        await pixelMap.release();
+      } catch (releaseErr) {
+        // Best effort; the original error is what the caller needs.
+      }
+      throw e as Error;
     }
   }
 

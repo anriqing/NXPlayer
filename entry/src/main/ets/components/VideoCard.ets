@@ -68,9 +68,12 @@ export struct VideoCard {
     Column() {
       Stack({ alignContent: Alignment.Center }) {
         if (this.coverPath() !== '') {
-          Image(this.coverPath()).width('100%').height('100%').objectFit(ImageFit.Cover)
+          // Contain (not Cover): the cover is generated at the video's real
+          // aspect ratio, so a vertical video is shown whole (pillarboxed)
+          // instead of being stretched or cropped.
+          Image(this.coverPath()).width('100%').height('100%').objectFit(ImageFit.Contain)
         } else if (this.localThumb !== '') {
-          Image(this.localThumb).width('100%').height('100%').objectFit(ImageFit.Cover)
+          Image(this.localThumb).width('100%').height('100%').objectFit(ImageFit.Contain)
         } else {
           Column() {
             Text(this.item.isDir ? '📁' : '🎬').fontSize(36)
@@ -92,7 +95,9 @@ export struct VideoCard {
             .position({ x: 6, y: '75%' })
         }
       }
-      .width('100%').aspectRatio(16 / 9).borderRadius(8).clip(true)
+      // Dark backing so the pillarbox bars around a vertical cover read as
+      // intentional letterboxing rather than an empty/missing image.
+      .width('100%').aspectRatio(16 / 9).borderRadius(8).clip(true).backgroundColor('#111111')
 
       Text(this.item.name).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%').margin({ top: 6 })

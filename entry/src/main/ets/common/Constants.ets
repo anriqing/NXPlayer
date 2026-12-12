@@ -11,6 +11,12 @@ export class Limits {
   static readonly THUMB_HEIGHT: number = 270;
   static readonly COVER_WIDTH: number = 720;
   static readonly COVER_HEIGHT: number = 405;
+  // Slow or broken files must not stall the serial thumbnail queue. Each native
+  // metadata/frame call is bounded, and a whole thumbnail job gets one overall
+  // budget (duration probe + frame extraction + packing + write).
+  static readonly DURATION_TIMEOUT_MS: number = 8000;
+  static readonly FRAME_TIMEOUT_MS: number = 12000;
+  static readonly THUMB_JOB_TIMEOUT_MS: number = 20000;
   static readonly PROGRESS_MAX_ENTRIES: number = 5000;
   static readonly HISTORY_MAX_ENTRIES: number = 300;
   static readonly PROGRESS_SAVE_INTERVAL_MS: number = 5000;

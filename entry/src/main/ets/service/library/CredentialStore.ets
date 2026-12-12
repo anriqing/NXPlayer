@@ -4,6 +4,12 @@ import { SmbCredential } from '../smb/SmbClient';
 
 // SMB credentials are stored in the system asset store, one record per source
 // keyed by "<sourceId>:smb". Passwords never touch logs, files or JSON stores.
+interface StoredCredential {
+  user: string;
+  password: string;
+  domain: string;
+}
+
 function toBytes(text: string): Uint8Array {
   return new util.TextEncoder().encodeInto(text);
 }
@@ -17,7 +23,12 @@ export class CredentialStore {
     await this.remove(sourceId);
     const attrs: asset.AssetMap = new Map<asset.Tag, asset.Value>();
     attrs.set(asset.Tag.ALIAS, toBytes(`${sourceId}:smb`));
-    attrs.set(asset.Tag.SECRET, toBytes(`${credential.user}\n${credential.password}\n${credential.domain}`));
+    const payload: StoredCredential = {
+      user: credential.user,
+      password: credential.password,
+      domain: credential.domain
+    };
+    attrs.set(asset.Tag.SECRET, toBytes(JSON.stringify(payload)));
     attrs.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_FIRST_UNLOCKED);
     await asset.add(attrs);
   }
@@ -32,8 +43,8 @@ export class CredentialStore {
         return undefined;
       }
       const secret = result[0].get(asset.Tag.SECRET) as Uint8Array;
-      const parts = fromBytes(secret).split('\n');
-      return { user: parts[0], password: parts[1], domain: parts[2] };
+      const parsed = JSON.parse(fromBytes(secret)) as StoredCredential;
+      return { user: parsed.user, password: parsed.password, domain: parsed.domain };
     } catch (e) {
       return undefined;
     }

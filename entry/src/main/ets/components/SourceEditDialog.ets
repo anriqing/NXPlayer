@@ -16,8 +16,9 @@ export struct SourceEditDialog {
   @State rootPath: string = '';
   @State user: string = '';
   @State password: string = '';
-  onSave: (label: string, localUri: string, server: SmbServer | undefined, user: string, password: string) => void =
-    (label: string, localUri: string, server: SmbServer | undefined, user: string, password: string) => {
+  @State errorText: string = '';
+  onSave: (label: string, localUri: string, server: SmbServer | undefined, user: string, password: string) => Promise<void> =
+    async (label: string, localUri: string, server: SmbServer | undefined, user: string, password: string) => {
     };
 
   private async pickFolder(): Promise<void> {
@@ -30,7 +31,35 @@ export struct SourceEditDialog {
       return;
     }
     await fileShare.persistPermission([{ uri: uris[0], operationMode: fileShare.OperationMode.READ_MODE }]);
-    this.onSave(this.label === '' ? '本地目录' : this.label, uris[0], undefined, '', '');
+    await this.onSave(this.label === '' ? '本地目录' : this.label, uris[0], undefined, '', '');
+    this.show = false;
+  }
+
+  private async submitSmb(): Promise<void> {
+    const host = this.host.trim();
+    const share = this.share.trim();
+    const port = Number(this.port);
+    if (host === '') {
+      this.errorText = '请填写主机或 IP';
+      return;
+    }
+    if (share === '') {
+      this.errorText = '请填写共享名';
+      return;
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      this.errorText = '端口需为 1-65535 之间的整数';
+      return;
+    }
+    this.errorText = '';
+    const server: SmbServer = {
+      host: host,
+      port: port,
+      share: share,
+      rootPath: this.rootPath
+    };
+    await this.onSave(this.label === '' ? `${host}/${share}` : this.label, '', server,
+      this.user, this.password);
     this.show = false;
   }
 
@@ -65,16 +94,11 @@ export struct SourceEditDialog {
         TextInput({ placeholder: '密码（可空）', text: this.password })
           .type(InputType.Password)
           .onChange((v: string) => this.password = v)
+        if (this.errorText !== '') {
+          Text(this.errorText).fontSize(12).fontColor('#c33')
+        }
         Button('保存 SMB').onClick(() => {
-          const server: SmbServer = {
-            host: this.host,
-            port: Number(this.port),
-            share: this.share,
-            rootPath: this.rootPath
-          };
-          this.onSave(this.label === '' ? `${this.host}/${this.share}` : this.label, '', server,
-            this.user, this.password);
-          this.show = false;
+          this.submitSmb();
         })
       }
       Button('取消').onClick(() => this.show = false)

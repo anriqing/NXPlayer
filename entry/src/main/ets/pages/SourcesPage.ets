@@ -6,6 +6,14 @@ import { EmptyState } from '../components/EmptyState';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { SmbClientFactory } from '../service/smb/SmbClientFactory';
 
+// Some SDK versions expose stopPropagation() on ClickEvent; the installed
+// SDK's type definition does not, so declare it as an optional extension and
+// guard the call. hitTestBehavior(HitTestMode.Block) on the delete button is
+// the portable mechanism that keeps the row's click from firing.
+interface ClickEventWithPropagation extends ClickEvent {
+  stopPropagation?: () => void;
+}
+
 @Component
 export struct SourcesPage {
   @Consume('pathStack') pathStack: NavPathStack;
@@ -72,7 +80,12 @@ export struct SourcesPage {
                   .height(28)
                   .backgroundColor('#f2f2f2')
                   .fontColor('#c33')
-                  .onClick(() => {
+                  .hitTestBehavior(HitTestMode.Block)
+                  .onClick((event: ClickEvent) => {
+                    const ev = event as ClickEventWithPropagation;
+                    if (ev.stopPropagation !== undefined) {
+                      ev.stopPropagation();
+                    }
                     this.deleteSource(source.id);
                   })
               }
@@ -98,11 +111,17 @@ export struct SourcesPage {
       if (this.showEdit) {
         SourceEditDialog({
           show: $showEdit,
-          onSave: (label: string, uri: string, server: SmbServer | undefined, user: string, password: string) => {
-            if (server === undefined) {
-              this.saveLocal(label, uri);
-            } else {
-              this.saveSmb(label, server, user, password);
+          onSave: async (label: string, uri: string, server: SmbServer | undefined,
+            user: string, password: string): Promise<void> => {
+            try {
+              if (server === undefined) {
+                await this.saveLocal(label, uri);
+              } else {
+                await this.saveSmb(label, server, user, password);
+              }
+            } catch (e) {
+              console.error(`SourcesPage: failed to save source: ${e}`);
+              this.getUIContext().getPromptAction().showToast({ message: '保存失败，请重试' });
             }
           }
         })

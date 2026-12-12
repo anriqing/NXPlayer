@@ -25,7 +25,7 @@ export class SourceStore {
   }
 
   list(): Source[] {
-    return this.sources;
+    return this.sources.slice();
   }
 
   get(id: string): Source | undefined {
@@ -34,6 +34,14 @@ export class SourceStore {
 
   async addLocal(label: string, uri: string): Promise<Source> {
     const id = await sha1Hex(`local:${uri}`);
+    const existing = this.get(id);
+    if (existing !== undefined) {
+      existing.localRootUri = uri;
+      existing.label = label;
+      existing.enabled = true;
+      this.save();
+      return existing;
+    }
     const source: Source = {
       id: id,
       type: 'local',
@@ -51,6 +59,14 @@ export class SourceStore {
 
   async addSmb(label: string, server: SmbServer): Promise<Source> {
     const id = await sha1Hex(`smb:${server.host}:${server.port}/${server.share}/${server.rootPath}`);
+    const existing = this.get(id);
+    if (existing !== undefined) {
+      existing.smb = server;
+      existing.label = label;
+      existing.enabled = true;
+      this.save();
+      return existing;
+    }
     const source: Source = {
       id: id,
       type: 'smb',

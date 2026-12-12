@@ -49,8 +49,9 @@ export struct SourcesPage {
 
   build() {
     Column() {
-      Row() {
+      Row({ space: 8 }) {
         Text('来源').fontSize(24).fontWeight(FontWeight.Bold).layoutWeight(1)
+        Button('最近添加').onClick(() => this.pathStack.pushPath({ name: Routes.RECENT }))
         Button('+ 添加').onClick(() => this.showEdit = true)
       }
       .width('100%')

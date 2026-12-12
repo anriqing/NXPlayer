@@ -1,9 +1,273 @@
-// Placeholder replaced by the recent-added list in a later task.
+import { Source, RecentEntry, MediaItem } from '../model/Types';
+import { AppContext } from '../common/AppContext';
+import { Routes, PlayerParams } from '../common/NavigationRoutes';
+import { RecentIndexStore } from '../service/library/RecentIndexStore';
+import { mergeEntries, MergeInput, isEntryNew, visibleEntries, groupEntries } from '../service/library/RecentAddedIndex';
+import { scanAll, ScanSource, ScanToken } from '../service/library/RecentAddedScanner';
+import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
+import { MediaSource } from '../service/media/MediaSource';
+import { SmbCredential } from '../service/smb/SmbClient';
+import { TimeGroup } from '../utils/TimeFormat';
+import { FileType } from '../utils/FileType';
+import { VideoCard } from '../components/VideoCard';
+import { RecentGroupHeader } from '../components/RecentGroupHeader';
+import { EmptyState } from '../components/EmptyState';
+import { Limits, Paths } from '../common/Constants';
+
+// ArkTS forbids structural typing, so MediaSource cannot be passed to scanAll's
+// ScanSource parameter directly; this nominal adapter bridges the two.
+class MediaScanSource implements ScanSource {
+  private source: MediaSource;
+
+  constructor(source: MediaSource) {
+    this.source = source;
+  }
+
+  list(path: string): Promise<MediaItem[]> {
+    return this.source.list(path);
+  }
+}
+
+// Cross-source "recently added" list. Entries are served from the per-source
+// indexes on disk first (works offline), then a background scan refreshes them.
+// Baseline scans mark nothing NEW; incremental scans mark files first seen at or
+// after the source's baselineAt as NEW.
 @Component
 export struct RecentAddedPage {
-  build() {
-    Column() {
-      Text('RecentAddedPage')
+  @Consume('pathStack') pathStack: NavPathStack;
+  @State sources: Source[] = [];
+  @State filterSourceId: string = '';
+  @State entries: RecentEntry[] = [];
+  @State scanning: boolean = false;
+  @State scannedCount: number = 0;
+  private token: ScanToken = new ScanToken();
+  // Every scan() gets a generation; only the newest one may clear `scanning`
+  // or reload the cache, so a cancelled run cannot clobber a newer one.
+  private scanGen: number = 0;
+  private indexStore: RecentIndexStore = new RecentIndexStore('');
+  private mediaSources: Map<string, MediaSource> = new Map();
+
+  aboutToAppear(): void {
+    this.sources = AppContext.sourceStore.list().filter((s) => s.enabled);
+    const files = AppContext.ctx?.filesDir ?? '';
+    this.indexStore = new RecentIndexStore(`${files}/${Paths.RECENT_DIR}`);
+    this.reloadCache();
+    this.scan(false);
+  }
+
+  aboutToDisappear(): void {
+    this.token.cancel();
+  }
+
+  private visibleSources(): Source[] {
+    if (this.filterSourceId === '') {
+      return this.sources;
     }
+    return this.sources.filter((s) => s.id === this.filterSourceId);
+  }
+
+  private reloadCache(): void {
+    const all: RecentEntry[] = [];
+    for (const source of this.visibleSources()) {
+      all.push(...this.indexStore.load(source.id));
+    }
+    const visible = visibleEntries(all, undefined, Date.now(), 0);
+    visible.sort((a, b) => (b.modified ?? b.firstSeen) - (a.modified ?? a.firstSeen));
+    this.entries = visible;
+  }
+
+  private async scan(full: boolean): Promise<void> {
+    this.token.cancel();
+    this.token = new ScanToken();
+    const token = this.token;
+    const gen = ++this.scanGen;
+    this.scanning = true;
+    this.scannedCount = 0;
+    for (const source of this.visibleSources()) {
+      if (gen !== this.scanGen || token.cancelled) {
+        return;
+      }
+      const skip = !full && source.baselineDone &&
+        Date.now() - source.lastScanAt < Limits.INCREMENTAL_MIN_INTERVAL_MS;
+      if (skip) {
+        continue;
+      }
+      const base = this.scannedCount;
+      await this.scanOne(source, token, (count: number) => {
+        this.scannedCount = base + count;
+      });
+    }
+    if (gen !== this.scanGen) {
+      return;
+    }
+    this.scanning = false;
+    this.reloadCache();
+  }
+
+  private async scanOne(source: Source, token: ScanToken, onProgress: (count: number) => void): Promise<void> {
+    const credential = await AppContext.credentials.get(source.id);
+    let cred: SmbCredential;
+    if (credential === undefined) {
+      cred = { user: '', password: '', domain: '' };
+    } else {
+      cred = credential;
+    }
+    let mediaSource: MediaSource;
+    try {
+      mediaSource = await MediaSourceFactory.create(source, AppContext.httpServer, cred);
+    } catch (e) {
+      return;
+    }
+    if (token.cancelled) {
+      return;
+    }
+    this.mediaSources.set(source.id, mediaSource);
+    const baselineMode = !source.baselineDone;
+    // Capture the start time before scanning so merged entries get
+    // firstSeen = scanStart, then set baselineAt strictly after it below.
+    const scanStart = Date.now();
+    const result = await scanAll(new MediaScanSource(mediaSource), token, onProgress);
+    if (token.cancelled) {
+      return;
+    }
+    const now = Date.now();
+    const input: MergeInput = {
+      sourceId: source.id,
+      items: result.entries,
+      scanStart: scanStart,
+      baselineMode: baselineMode
+    };
+    const merged = mergeEntries(this.indexStore.load(source.id), input, now);
+    this.indexStore.save(source.id, merged);
+    const stored = AppContext.sourceStore.get(source.id);
+    const target = stored === undefined ? source : stored;
+    target.lastScanAt = now;
+    if (baselineMode) {
+      target.baselineDone = true;
+      // Must be > scanStart or every baseline entry would count as NEW.
+      target.baselineAt = Math.max(now, scanStart + 1);
+    }
+    AppContext.sourceStore.update(target);
+  }
+
+  private open(entry: RecentEntry): void {
+    if (entry.missing === true) {
+      return;
+    }
+    if (!FileType.isPlayable(entry.name)) {
+      this.getUIContext().getPromptAction().showToast({ message: '当前版本不支持该格式' });
+      return;
+    }
+    const params: PlayerParams = { sourceId: entry.sourceId, path: entry.path };
+    this.pathStack.pushPath({ name: Routes.PLAYER, param: params });
+  }
+
+  private isNewEntry(entry: RecentEntry): boolean {
+    const source = AppContext.sourceStore.get(entry.sourceId);
+    const baselineAt = source === undefined ? 0 : (source.baselineAt ?? 0);
+    return isEntryNew(entry, baselineAt, Date.now());
+  }
+
+  private toItem(entry: RecentEntry): MediaItem {
+    return {
+      sourceId: entry.sourceId,
+      path: entry.path,
+      name: entry.name,
+      size: entry.size,
+      isDir: false,
+      mtime: entry.modified,
+      durationMs: entry.durationMs,
+      playable: FileType.isPlayable(entry.name)
+    };
+  }
+
+  @Builder
+  groupContent(title: string, group: RecentEntry[]) {
+    if (group.length > 0) {
+      RecentGroupHeader({ title: title })
+      ForEach(group, (entry: RecentEntry) => {
+        Row({ space: 10 }) {
+          VideoCard({
+            item: this.toItem(entry),
+            thumbUri: '',
+            isNew: this.isNewEntry(entry),
+            source: this.mediaSources.get(entry.sourceId),
+            onOpen: () => this.open(entry)
+          })
+        }
+        .padding({ left: 16, right: 16, bottom: 8 })
+        .opacity(entry.missing === true ? 0.35 : 1)
+      }, (entry: RecentEntry) => entry.key)
+    }
+  }
+
+  private filterOptions(): SelectOption[] {
+    const options: SelectOption[] = [{ value: '全部来源' }];
+    for (const source of this.sources) {
+      options.push({ value: source.label });
+    }
+    return options;
+  }
+
+  private emptyHint(): string {
+    if (this.sources.length === 0) {
+      return '先在来源页添加本地文件夹或 SMB 共享';
+    }
+    return '添加来源或下拉刷新后，新视频会出现在这里';
+  }
+
+  build() {
+    NavDestination() {
+      Column() {
+        Row({ space: 8 }) {
+          Button('←').onClick(() => this.pathStack.pop())
+          Select(this.filterOptions())
+            .selected(this.filterSourceId === '' ? 0 : this.sources.findIndex((s) => s.id === this.filterSourceId) + 1)
+            .value(this.filterSourceId === '' ? '全部来源' : (this.sources.find((s) => s.id === this.filterSourceId)?.label ?? ''))
+            .onSelect((index: number) => {
+              this.filterSourceId = index === 0 ? '' : this.sources[index - 1].id;
+              this.reloadCache();
+            })
+          Blank()
+          if (this.scanning) {
+            Text(`扫描中 ${this.scannedCount}`).fontSize(12).fontColor('#888')
+          }
+          Button('刷新').onClick(() => this.scan(true))
+        }
+        .width('100%')
+        .padding(12)
+
+        Refresh({ refreshing: $$this.scanning }) {
+          if (this.entries.length === 0) {
+            EmptyState({ title: this.scanning ? '正在扫描…' : '暂无新文件', hint: this.emptyHint() })
+          } else {
+            List({ space: 4 }) {
+              ListItem() {
+                Column() {
+                  this.groupContent('今天', this.groupEntries.get(TimeGroup.TODAY) ?? [])
+                  this.groupContent('昨天', this.groupEntries.get(TimeGroup.YESTERDAY) ?? [])
+                  this.groupContent('本周', this.groupEntries.get(TimeGroup.THIS_WEEK) ?? [])
+                  this.groupContent('更早', this.groupEntries.get(TimeGroup.EARLIER) ?? [])
+                }
+                .width('100%')
+              }
+            }
+            .layoutWeight(1)
+            .width('100%')
+          }
+        }
+        .onRefreshing(() => {
+          this.scan(true);
+        })
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .height('100%')
+    }
+    .hideTitleBar(true)
+  }
+
+  private get groupEntries(): Map<TimeGroup, RecentEntry[]> {
+    return groupEntries(this.entries, Date.now());
   }
 }

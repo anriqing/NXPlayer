@@ -269,7 +269,10 @@ export struct RecentAddedPage {
       try {
         await AppContext.cover.setCover(entry.key, mediaSource, entry.path, positionMs);
         this.getUIContext().getPromptAction().showToast({ message: '已设为封面' });
+        // Bump the token (VideoCard re-evaluates its cover path) and reload the
+        // cached entries so the card recomputes from a fresh list render.
         AppStorage.setOrCreate('coverRefreshToken', Date.now());
+        this.reloadCache();
       } catch (e) {
         console.warn(`设置封面失败: ${(e as Error).message}`);
         this.getUIContext().getPromptAction().showToast({ message: '取帧失败，请重试' });
@@ -291,10 +294,20 @@ export struct RecentAddedPage {
     this.selected = undefined;
   }
 
+  private cancelPicker(): void {
+    this.showCoverPicker = false;
+    this.pickerSource = undefined;
+    this.selected = undefined;
+  }
+
   private restoreCover(entry: RecentEntry): void {
+    const hadCover = AppContext.cover.get(entry.key) !== undefined;
     AppContext.cover.restoreDefault(entry.key);
     AppStorage.setOrCreate('coverRefreshToken', Date.now());
-    this.getUIContext().getPromptAction().showToast({ message: '已恢复默认封面' });
+    this.reloadCache();
+    if (hadCover) {
+      this.getUIContext().getPromptAction().showToast({ message: '已恢复默认封面' });
+    }
     this.selected = undefined;
   }
 
@@ -403,57 +416,78 @@ export struct RecentAddedPage {
         .height('100%')
 
         if (this.detailsVisible && this.selected !== undefined) {
-          DetailsSheet({
-            entry: this.selected,
-            onPlay: () => {
-              const entry = this.selected;
-              this.detailsVisible = false;
-              if (entry !== undefined) {
-                this.open(entry);
+          Stack() {
+            // Full-screen scrim: eats taps so they cannot reach the list and
+            // closes the sheet when tapped.
+            Column()
+              .width('100%')
+              .height('100%')
+              .backgroundColor('#66000000')
+              .onClick(() => {
+                this.detailsVisible = false;
+                this.selected = undefined;
+              })
+            DetailsSheet({
+              entry: this.selected,
+              onPlay: () => {
+                const entry = this.selected;
+                this.detailsVisible = false;
+                if (entry !== undefined) {
+                  this.open(entry);
+                }
+              },
+              onPickCover: () => {
+                this.startPickCover().catch((err: Error) => {
+                  console.warn(`打开取封面弹窗失败: ${err.message}`);
+                });
+              },
+              onRestore: () => {
+                const entry = this.selected;
+                this.detailsVisible = false;
+                if (entry !== undefined) {
+                  this.restoreCover(entry);
+                }
+              },
+              onHide: () => {
+                const entry = this.selected;
+                this.detailsVisible = false;
+                if (entry !== undefined) {
+                  this.hideEntry(entry);
+                }
               }
-            },
-            onPickCover: () => {
-              this.startPickCover().catch((err: Error) => {
-                console.warn(`打开取封面弹窗失败: ${err.message}`);
-              });
-            },
-            onRestore: () => {
-              const entry = this.selected;
-              this.detailsVisible = false;
-              if (entry !== undefined) {
-                this.restoreCover(entry);
-              }
-            },
-            onHide: () => {
-              const entry = this.selected;
-              this.detailsVisible = false;
-              if (entry !== undefined) {
-                this.hideEntry(entry);
-              }
-            }
-          })
+            })
+          }
+          .width('100%')
+          .height('100%')
+          .alignContent(Alignment.Center)
         }
 
         if (this.showCoverPicker && this.selected !== undefined) {
-          CoverPickerDialog({
-            source: this.pickerSource,
-            path: this.selected.path,
-            durationMs: this.selected.durationMs ?? 0,
-            onApplied: (ms: number) => {
-              const entry = this.selected;
-              this.showCoverPicker = false;
-              if (entry !== undefined) {
-                this.applyCover(entry, ms).catch((err: Error) => {
-                  console.warn(`设置封面失败: ${err.message}`);
-                });
-              }
-            },
-            onCancel: () => {
-              this.showCoverPicker = false;
-              this.pickerSource = undefined;
-              this.selected = undefined;
-            }
-          })
+          Stack() {
+            Column()
+              .width('100%')
+              .height('100%')
+              .backgroundColor('#66000000')
+              .onClick(() => this.cancelPicker())
+            CoverPickerDialog({
+              source: this.pickerSource,
+              path: this.selected.path,
+              durationMs: this.selected.durationMs ?? 0,
+              onApplied: (ms: number) => {
+                const entry = this.selected;
+                this.showCoverPicker = false;
+                if (entry !== undefined) {
+                  this.applyCover(entry, ms).catch((err: Error) => {
+                    console.warn(`设置封面失败: ${err.message}`);
+                  });
+                }
+              },
+              onCancel: () => this.cancelPicker()
+            })
+          }
+          .width('100%')
+          .height('100%')
+          .alignContent(Alignment.Center)
         }
       }
       .width('100%')

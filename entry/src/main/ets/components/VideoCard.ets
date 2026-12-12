@@ -22,9 +22,13 @@ export struct VideoCard {
   // cannot write @State on a dead component.
   private active: boolean = true;
 
-  // A user-picked frame cover always wins over the generated thumbnail.
-  private coverUri(): string {
-    return AppContext.cover.coverUri(`${this.item.sourceId}${String.fromCharCode(0)}${this.item.path}`);
+  // A user-picked frame cover always wins over the generated thumbnail. The
+  // token is appended as a query so the Image cache cannot serve a stale file
+  // after the cover is replaced or removed; reading this.coverToken here is
+  // also what makes the StorageLink actually re-render the card.
+  private coverPath(): string {
+    const uri = AppContext.cover.coverUri(`${this.item.sourceId}${String.fromCharCode(0)}${this.item.path}`);
+    return uri === '' ? '' : `${uri}?v=${this.coverToken}`;
   }
 
   aboutToAppear(): void {
@@ -48,8 +52,8 @@ export struct VideoCard {
   build() {
     Column() {
       Stack({ alignContent: Alignment.Center }) {
-        if (this.coverUri() !== '') {
-          Image(this.coverUri()).width('100%').height('100%').objectFit(ImageFit.Cover)
+        if (this.coverPath() !== '') {
+          Image(this.coverPath()).width('100%').height('100%').objectFit(ImageFit.Cover)
         } else if (this.localThumb !== '') {
           Image(this.localThumb).width('100%').height('100%').objectFit(ImageFit.Cover)
         } else {

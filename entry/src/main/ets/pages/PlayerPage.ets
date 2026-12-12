@@ -50,6 +50,9 @@ export struct PlayerPage {
   private lastSavedMs: number = -1;
   private pendingSeekMs: number = -1;
   private resumeSeekPending: boolean = false;
+  // Set by 从头播放 until the engine actually reports the head position, so the
+  // periodic poll / exit save cannot persist the pre-seek position.
+  private restartPending: boolean = false;
   private lastDiskSaveAt: number = 0;
   private xController: XComponentController = new XComponentController();
 
@@ -132,6 +135,9 @@ export struct PlayerPage {
           return;
         }
         this.positionMs = this.engine.position();
+        if (this.restartPending && this.engine.position() <= 1000) {
+          this.restartPending = false;
+        }
         if (this.engine.duration() > 0) {
           this.durationMs = this.engine.duration();
         }
@@ -226,6 +232,7 @@ export struct PlayerPage {
     this.pendingSeekMs = -1;
     this.positionMs = 0;
     this.lastSavedMs = 0;
+    this.restartPending = true;
     if (this.progressKey !== '') {
       AppContext.progressStore.put(this.progressKey, {
         positionMs: 0,
@@ -237,6 +244,11 @@ export struct PlayerPage {
     this.engine.seek(0).catch((err: Error) => {
       console.warn(`从头播放失败: ${err.message}`);
     });
+    // Never block progress saving forever if the seek never lands; the periodic
+    // poll normally clears the flag as soon as the player reports the head.
+    setTimeout(() => {
+      this.restartPending = false;
+    }, 2000);
   }
 
   // Seeks to the stored position once the player is prepared. Until the seek
@@ -267,7 +279,8 @@ export struct PlayerPage {
   // in-memory record is always updated; the file
   // is rewritten at most every PROGRESS_SAVE_INTERVAL_MS unless forced.
   private saveProgress(force: boolean = false): void {
-    if (this.progressKey === '' || this.disposed || this.isDragging || this.resumeSeekPending) {
+    if (this.progressKey === '' || this.disposed || this.isDragging ||
+      this.resumeSeekPending || this.restartPending) {
       return;
     }
     const pos = this.engine.position();

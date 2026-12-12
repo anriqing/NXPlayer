@@ -7,7 +7,11 @@ import { naturalCompare } from '../../utils/NaturalCompare';
 export class LocalSource implements MediaSource {
   private source: Source;
   private openFds: Map<string, number> = new Map();
+  // Frame fds are keyed by a per-stream token (exposed as target.fileId), not
+  // by path: thumbnail jobs, the cover picker preview and cover apply can open
+  // the same file at once and must release only their own fd.
   private frameFds: Map<string, number> = new Map();
+  private frameSeq: number = 0;
 
   constructor(source: Source) {
     this.source = source;
@@ -98,25 +102,28 @@ export class LocalSource implements MediaSource {
 
   // Frame extraction gets its own fd, tracked separately from playback: the
   // bookkeeping must never overwrite or close an fd the player still reads.
+  // Each call gets a unique token so two concurrent frame streams for the same
+  // path release independently.
   async openForFrame(path: string): Promise<PlaybackTarget> {
     const fd = fs.openSync(this.uriOf(path), fs.OpenMode.READ_ONLY).fd;
-    this.frameFds.set(path, fd);
+    const token = String(++this.frameSeq);
+    this.frameFds.set(token, fd);
     return {
       kind: TargetKind.FD,
       fd: fd,
       url: '',
       sourceId: this.source.id,
       path: path,
-      fileId: ''
+      fileId: token
     };
   }
 
   async releaseFrame(target: PlaybackTarget): Promise<void> {
-    const fd = this.frameFds.get(target.path);
+    const fd = this.frameFds.get(target.fileId);
     if (fd === undefined) {
       return;
     }
-    this.frameFds.delete(target.path);
+    this.frameFds.delete(target.fileId);
     fs.closeSync(fd);
   }
 }

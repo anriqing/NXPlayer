@@ -639,14 +639,19 @@ export struct BrowsePage {
           if (this.selecting) {
             Text(`已选 ${this.selected.length} 项`)
               .fontSize(16).layoutWeight(1).maxLines(1)
-            Button('全选').fontSize(12).onClick(() => this.selectAll())
-            Button('取消').fontSize(12).onClick(() => this.exitSelecting())
+            Button('全选').fontSize(12)
+              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+              .onClick(() => this.selectAll())
+            Button('取消').fontSize(12)
+              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+              .onClick(() => this.exitSelecting())
           } else {
             Text(this.params.path === '' ? '根目录' : this.params.path)
               .fontSize(16).fontColor(this.colors().textPrimary).layoutWeight(1).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             Button(`排序：${this.sortLabel()}`)
               .fontSize(12)
+              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
               .bindMenu([
                 {
                   value: '名称',
@@ -678,19 +683,27 @@ export struct BrowsePage {
               ])
             Button(this.onlyPlayable ? '仅可播 ✓' : '仅可播')
               .fontSize(12)
+              .backgroundColor(this.colors().surfaceAlt)
+              .fontColor(this.onlyPlayable ? this.colors().accent : this.colors().textPrimary)
               .onClick(() => {
                 this.onlyPlayable = !this.onlyPlayable;
                 AppContext.settings.setBrowseOnlyPlayable(this.onlyPlayable);
                 AppContext.settings.save();
                 this.rebuildDisplay();
               })
-            Button(this.grid ? '列表' : '网格').onClick(() => {
-              this.grid = !this.grid;
-              AppContext.settings.setBrowseGridView(this.grid);
-              AppContext.settings.save();
-            })
-            Button('搜索').fontSize(12).onClick(() => this.searchOpen = !this.searchOpen)
-            Button('多选').fontSize(12).onClick(() => this.selecting = true)
+            Button(this.grid ? '列表' : '网格')
+              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+              .onClick(() => {
+                this.grid = !this.grid;
+                AppContext.settings.setBrowseGridView(this.grid);
+                AppContext.settings.save();
+              })
+            Button('搜索').fontSize(12)
+              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+              .onClick(() => this.searchOpen = !this.searchOpen)
+            Button('多选').fontSize(12)
+              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+              .onClick(() => this.selecting = true)
           }
         }.width('100%').padding(12)
 

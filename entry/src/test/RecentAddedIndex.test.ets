@@ -1,6 +1,9 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { entryKey, mergeEntries, RecentEntry, visibleEntries } from '../main/ets/service/library/RecentAddedIndex';
+import {
+  entryKey, groupEntries, isEntryNew, mergeEntries, RecentEntry, visibleEntries
+} from '../main/ets/service/library/RecentAddedIndex';
 import { MediaItem } from '../main/ets/model/Types';
+import { TimeGroup } from '../main/ets/utils/TimeFormat';
 
 function item(path: string, mtime: number): MediaItem {
   return {
@@ -56,6 +59,60 @@ export default function recentAddedIndexTest() {
       }, now);
       expect(out[0].hidden).assertTrue();
       expect(visibleEntries(out, undefined, now, now - 86400000).length).assertEqual(0);
+    });
+    it('recentlyMissingRetained', 0, () => {
+      const now = Date.now();
+      const t0 = now - 86400000;
+      const old = mergeEntries([], {
+        sourceId: 's1', items: [item('a.mkv', t0)], scanStart: t0, baselineMode: true
+      }, t0);
+      const out = mergeEntries(old, { sourceId: 's1', items: [], scanStart: now, baselineMode: false }, now);
+      expect(out.length).assertEqual(1);
+      expect(out[0].missing).assertTrue();
+    });
+    it('baselineNoNew', 0, () => {
+      const now = Date.now();
+      const out = mergeEntries([], {
+        sourceId: 's1', items: [item('a.mkv', now)], scanStart: now, baselineMode: true
+      }, now);
+      expect(isEntryNew(out[0], now + 1, now)).assertFalse();
+    });
+    it('existingFirstSeenPreserved', 0, () => {
+      const now = Date.now();
+      const t0 = now - 10000;
+      const first = mergeEntries([], {
+        sourceId: 's1', items: [item('a.mkv', t0)], scanStart: t0, baselineMode: true
+      }, t0);
+      const second = mergeEntries(first, {
+        sourceId: 's1', items: [item('a.mkv', t0 + 1000)], scanStart: now, baselineMode: false
+      }, now);
+      expect(second[0].firstSeen).assertEqual(t0);
+    });
+    it('groupEntriesWiring', 0, () => {
+      const now = Date.now();
+      const today: RecentEntry = {
+        key: entryKey('s1', 'today.mkv'), sourceId: 's1', path: 'today.mkv', name: 'today.mkv',
+        size: 1, firstSeen: now, lastSeen: now
+      };
+      const yesterday: RecentEntry = {
+        key: entryKey('s1', 'yesterday.mkv'), sourceId: 's1', path: 'yesterday.mkv',
+        name: 'yesterday.mkv', size: 1, firstSeen: now - 86400000, lastSeen: now - 86400000
+      };
+      const groups = groupEntries([today, yesterday], now);
+      const todayBucket = groups.get(TimeGroup.TODAY);
+      const yesterdayBucket = groups.get(TimeGroup.YESTERDAY);
+      expect(todayBucket?.length).assertEqual(1);
+      expect(yesterdayBucket?.length).assertEqual(1);
+      expect(todayBucket !== undefined ? todayBucket[0].name : '').assertEqual('today.mkv');
+      expect(yesterdayBucket !== undefined ? yesterdayBucket[0].name : '').assertEqual('yesterday.mkv');
+    });
+    it('isEntryNewFalseForMissing', 0, () => {
+      const now = Date.now();
+      const entry: RecentEntry = {
+        key: entryKey('s1', 'gone.mkv'), sourceId: 's1', path: 'gone.mkv', name: 'gone.mkv',
+        size: 1, firstSeen: now, lastSeen: now, missing: true
+      };
+      expect(isEntryNew(entry, now - 86400000, now)).assertFalse();
     });
   });
 }

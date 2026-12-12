@@ -13,6 +13,10 @@ export function entryKey(sourceId: string, path: string): string {
   return `${sourceId}${SEP}${path}`;
 }
 
+// Baseline contract: the caller must set Source.baselineAt to a time AFTER the
+// baseline scan's scanStart (the scanner does this). Baseline entries get
+// firstSeen = scanStart, and isEntryNew treats firstSeen >= baselineAt as new;
+// if baselineAt were <= scanStart, every baseline entry would show NEW.
 export interface MergeInput {
   sourceId: string;
   items: MediaItem[];

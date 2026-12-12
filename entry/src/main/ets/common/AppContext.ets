@@ -5,10 +5,13 @@ import { SourceStore } from '../service/library/SourceStore';
 import { CredentialStore } from '../service/library/CredentialStore';
 import { LocalHttpServer } from '../service/http/LocalHttpServer';
 import { LibraryStore } from '../service/library/LibraryStore';
+import { RecentIndexStore } from '../service/library/RecentIndexStore';
+import { AppSettings } from '../service/library/AppSettings';
 import { ThumbnailService } from '../service/thumb/ThumbnailService';
 import { CoverService } from '../service/thumb/CoverService';
 import { ProgressStore } from '../service/play/ProgressStore';
 import { HistoryStore } from '../service/play/HistoryStore';
+import { Paths } from './Constants';
 
 // Process-wide service locator. EntryAbility.onCreate calls init() before any
 // page loads. Default instances exist only so the statics satisfy strict
@@ -19,6 +22,10 @@ export class AppContext {
   static credentials: CredentialStore = new CredentialStore();
   static httpServer: LocalHttpServer = new LocalHttpServer();
   static libraryStore: LibraryStore = new LibraryStore();
+  // Shared recent-index store so the Recent Added page, BrowsePage and source
+  // deletion all read/write the same per-source index files under files/recent.
+  static recentIndex: RecentIndexStore = new RecentIndexStore('');
+  static settings: AppSettings = new AppSettings('');
   static thumb: ThumbnailService = new ThumbnailService();
   static cover: CoverService = new CoverService();
   static progressStore: ProgressStore = new ProgressStore('');
@@ -41,12 +48,16 @@ export class AppContext {
     AppContext.credentials = new CredentialStore();
     AppContext.httpServer = new LocalHttpServer();
     AppContext.libraryStore = new LibraryStore();
+    AppContext.recentIndex = new RecentIndexStore(`${files}/${Paths.RECENT_DIR}`);
+    AppContext.settings = new AppSettings(`${files}/settings.json`);
+    AppContext.settings.load();
     AppContext.progressStore = new ProgressStore(`${files}/progress.json`);
     AppContext.progressStore.load();
     AppContext.historyStore = new HistoryStore(`${files}/history.json`);
     AppContext.historyStore.load();
     AppContext.thumb = new ThumbnailService();
     AppContext.thumb.configure(context.cacheDir);
+    AppContext.thumb.setDefaultFrameSeconds(AppContext.settings.getCoverFrameSeconds());
     AppContext.cover = new CoverService();
     AppContext.cover.configure(files);
     AppContext.cover.load();

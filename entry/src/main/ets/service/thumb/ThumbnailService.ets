@@ -1,6 +1,6 @@
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
-import { MediaSource } from '../media/MediaSource';
+import { MediaSource, PlaybackTarget } from '../media/MediaSource';
 import { FrameExtractor } from '../media/FrameExtractor';
 import { MediaItem } from '../../model/Types';
 import { Limits, Paths } from '../../common/Constants';
@@ -33,9 +33,16 @@ export class ThumbnailService {
   private pending: Map<string, Array<(path: string) => void>> = new Map();
   private running: boolean = false;
   private playerPlaying: boolean = false;
+  // Where the automatic cover frame is taken from, in seconds. Configurable via
+  // AppSettings; manual covers and the picker use their own positions.
+  private defaultFrameSeconds: number = 10;
 
   configure(cacheDir: string): void {
     this.cacheDir = cacheDir;
+  }
+
+  setDefaultFrameSeconds(seconds: number): void {
+    this.defaultFrameSeconds = seconds;
   }
 
   // Thumbnails are expensive to decode/extract, so the queue pauses briefly
@@ -153,13 +160,50 @@ export class ThumbnailService {
     }
   }
 
+  // Frame position for the automatic cover: the configured second, kept at
+  // least one second before the end so the decoder never lands past EOF.
+  private defaultPosition(durationMs: number): number {
+    if (durationMs > 0) {
+      return Math.min(this.defaultFrameSeconds * 1000, Math.max(0, durationMs - 1000));
+    }
+    return this.defaultFrameSeconds * 1000;
+  }
+
+  private frameAt(target: PlaybackTarget, positionMs: number): Promise<image.PixelMap> {
+    return FrameExtractor.frame(target, positionMs, Limits.THUMB_WIDTH, Limits.THUMB_HEIGHT);
+  }
+
+  // The configured position can be undecodable (short/odd files), so fall back
+  // to the head then to ~1s, logging each failed attempt. Only after all three
+  // fail does the error propagate to pump(), which keeps the placeholder.
+  private async extractWithFallback(target: PlaybackTarget, positionMs: number,
+    durationMs: number): Promise<image.PixelMap> {
+    try {
+      return await this.frameAt(target, positionMs);
+    } catch (e) {
+      console.warn(`生成缩略图取帧失败（${positionMs}ms）: ${(e as Error).message}`);
+    }
+    try {
+      return await this.frameAt(target, 0);
+    } catch (e) {
+      console.warn(`生成缩略图取帧失败（0ms）: ${(e as Error).message}`);
+    }
+    const end = Math.min(1000, Math.max(0, durationMs - 1));
+    try {
+      return await this.frameAt(target, end);
+    } catch (e) {
+      console.warn(`生成缩略图取帧失败（${end}ms）: ${(e as Error).message}`);
+      throw e as Error;
+    }
+  }
+
   private async generate(job: QueueItem): Promise<string> {
     const target = await job.source.openForFrame(job.item.path);
     let pixelMap: image.PixelMap | undefined = undefined;
     try {
       const duration = await FrameExtractor.duration(target);
-      const position = FrameExtractor.defaultPosition(duration);
-      pixelMap = await FrameExtractor.frame(target, position, Limits.THUMB_WIDTH, Limits.THUMB_HEIGHT);
+      const position = this.defaultPosition(duration);
+      pixelMap = await this.extractWithFallback(target, position, duration);
       const packer = image.createImagePacker();
       let data: ArrayBuffer;
       try {

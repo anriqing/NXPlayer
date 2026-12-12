@@ -562,19 +562,46 @@ export struct PlayerPage {
     return `${this.params.sourceId}${String.fromCharCode(0)}${this.params.path}`;
   }
 
-  // Stores the frame currently on screen as this file's cover.
+  // Errors from the frame extractor can carry the SMB proxy http URL; strip any
+  // URL scheme token so a toast never leaks a host, credential or full path.
+  private sanitizeFrameError(message: string): string {
+    if (message === '') {
+      return '未知错误';
+    }
+    return message.replace(/[a-zA-Z][a-zA-Z0-9+.-]*:\/\/\S+/g, '<url>');
+  }
+
+  private commitCover(): void {
+    this.getUIContext().getPromptAction().showToast({ message: '已设为封面' });
+    AppStorage.setOrCreate('coverRefreshToken', Date.now());
+  }
+
+  // Stores the frame currently on screen as this file's cover. The position is
+  // clamped below EOF; if extraction fails, retries once at the configured
+  // default second before surfacing an error.
   private async setCoverFromCurrent(): Promise<void> {
     if (this.source === undefined) {
       return;
     }
+    const duration = this.engine.duration();
+    const pos = Math.min(this.engine.position(), Math.max(0, duration - 1000));
     try {
-      const pos = this.engine.position();
       await AppContext.cover.setCover(this.coverKey(), this.source, this.params.path, pos);
-      this.getUIContext().getPromptAction().showToast({ message: '已设为封面' });
-      AppStorage.setOrCreate('coverRefreshToken', Date.now());
+      this.commitCover();
+      return;
     } catch (e) {
-      console.warn(`设置封面失败: ${(e as Error).message}`);
-      this.getUIContext().getPromptAction().showToast({ message: '取帧失败，请重试' });
+      console.warn(`取帧失败（当前画面 ${pos}ms）: ${(e as Error).message}`);
+    }
+    const fallback = Math.min(AppContext.settings.getCoverFrameSeconds() * 1000,
+      Math.max(0, duration - 1000));
+    try {
+      await AppContext.cover.setCover(this.coverKey(), this.source, this.params.path, fallback);
+      this.commitCover();
+    } catch (e) {
+      console.warn(`取帧失败（默认 ${fallback}ms）: ${(e as Error).message}`);
+      this.getUIContext().getPromptAction().showToast({
+        message: `取帧失败：${this.sanitizeFrameError((e as Error).message)}`
+      });
     }
   }
 

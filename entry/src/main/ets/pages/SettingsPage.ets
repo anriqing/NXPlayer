@@ -1,8 +1,6 @@
 import { AppContext } from '../common/AppContext';
-import { Paths } from '../common/Constants';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { SmbClientFactory } from '../service/smb/SmbClientFactory';
-import { RecentIndexStore } from '../service/library/RecentIndexStore';
 
 // Per-source settings, pushed from the sources list (long press). Also shows the
 // global thumbnail cache size and lets the user clear it.
@@ -12,11 +10,15 @@ export struct SettingsPage {
   @State cacheSize: number = 0;
   @State version: string = '1.0.0';
   @State label: string = '';
+  // Text mirror of the persisted default cover-frame second, shown in a numeric
+  // input. Kept as a string so the field can be cleared while typing.
+  @State coverSecondsText: string = '10';
   sourceId: string = '';
   @State deleting: boolean = false;
 
   async aboutToAppear(): Promise<void> {
     this.cacheSize = await AppContext.thumb.cacheSize();
+    this.coverSecondsText = `${AppContext.settings.getCoverFrameSeconds()}`;
     const source = AppContext.sourceStore.get(this.sourceId);
     if (source !== undefined) {
       this.label = source.label;
@@ -60,10 +62,7 @@ export struct SettingsPage {
       console.warn(`删除来源: 清空目录缓存失败: ${e}`);
     }
     try {
-      const files = AppContext.ctx?.filesDir ?? '';
-      if (files !== '') {
-        new RecentIndexStore(`${files}/${Paths.RECENT_DIR}`).remove(id);
-      }
+      AppContext.recentIndex.remove(id);
     } catch (e) {
       console.warn(`删除来源: 删除最近索引失败: ${e}`);
     }
@@ -102,6 +101,28 @@ export struct SettingsPage {
     });
   }
 
+  // Persist the default cover-frame second, hand it to the live thumbnail
+  // service and clear the thumbnail cache so existing covers regenerate at the
+  // new position. Validation is integer 0..3600.
+  private saveCoverSeconds(): void {
+    const n = Number(this.coverSecondsText.trim());
+    if (!Number.isInteger(n) || n < 0 || n > 3600) {
+      this.getUIContext().getPromptAction().showToast({ message: '请输入 0-3600 之间的整数' });
+      return;
+    }
+    AppContext.settings.setCoverFrameSeconds(n);
+    AppContext.settings.save();
+    AppContext.thumb.setDefaultFrameSeconds(n);
+    this.coverSecondsText = `${n}`;
+    AppContext.thumb.cleanup(0).then(async () => {
+      this.cacheSize = await AppContext.thumb.cacheSize();
+      this.getUIContext().getPromptAction().showToast({ message: '已保存，缩略图缓存已清理' });
+    }).catch((err: Error) => {
+      console.warn(`清理缩略图缓存失败: ${err.message}`);
+      this.getUIContext().getPromptAction().showToast({ message: '已保存，缩略图缓存已清理' });
+    });
+  }
+
   build() {
     NavDestination() {
       Column({ space: 16 }) {
@@ -115,6 +136,16 @@ export struct SettingsPage {
           Blank()
           Text(`${(this.cacheSize / 1048576).toFixed(1)} MB`).fontSize(14).fontColor('#888')
           Button('清理').onClick(() => this.clearCache())
+        }.width('100%').padding({ left: 16, right: 16 })
+
+        Row({ space: 12 }) {
+          Text('默认封面时间（秒）').fontSize(16)
+          Blank()
+          TextInput({ text: this.coverSecondsText })
+            .type(InputType.Number)
+            .width(90)
+            .onChange((value: string) => this.coverSecondsText = value)
+          Button('保存').onClick(() => this.saveCoverSeconds())
         }.width('100%').padding({ left: 16, right: 16 })
 
         if (this.sourceId !== '') {

@@ -5,6 +5,7 @@ import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { MediaSource } from '../service/media/MediaSource';
 import { SmbClientFactory } from '../service/smb/SmbClientFactory';
 import { SmbCredential } from '../service/smb/SmbClient';
+import { isEntryNew } from '../service/library/RecentAddedIndex';
 import { VideoCard } from '../components/VideoCard';
 import { EmptyState } from '../components/EmptyState';
 
@@ -13,6 +14,9 @@ export struct BrowsePage {
   params: BrowseParams = { sourceId: '', path: '' };
   @Consume('pathStack') pathStack: NavPathStack;
   @State items: MediaItem[] = [];
+  // Paths of entries flagged NEW by the source's recent index. Recomputed on
+  // every load(); a file only qualifies once a scan has indexed it.
+  @State newPaths: string[] = [];
   @State loading: boolean = false;
   @State refreshing: boolean = false;
   @State error: string = '';
@@ -83,6 +87,7 @@ export struct BrowsePage {
     try {
       const mediaSource = await this.ensureSource(source);
       this.items = await AppContext.libraryStore.list(mediaSource, source.id, this.params.path);
+      this.loadNewPaths(source);
       this.clearSourceError();
     } catch (e) {
       this.error = `加载失败：${(e as Error).message}`;
@@ -90,6 +95,26 @@ export struct BrowsePage {
     } finally {
       this.loading = false;
     }
+  }
+
+  // NEW flags come from the source's on-disk recent index (written by the
+  // Recent Added scans). A corrupt index is ignored: the next scan rebuilds it,
+  // and no badge is better than a wrong one.
+  private loadNewPaths(source: Source): void {
+    const loaded = AppContext.recentIndex.load(source.id);
+    if (loaded.corrupted) {
+      this.newPaths = [];
+      return;
+    }
+    const baselineAt = source.baselineAt ?? 0;
+    const now = Date.now();
+    const paths: string[] = [];
+    for (const entry of loaded.entries) {
+      if (isEntryNew(entry, baselineAt, now)) {
+        paths.push(entry.path);
+      }
+    }
+    this.newPaths = paths;
   }
 
   // Hard refresh: a dead SMB session can be handed back by the caches, so drop
@@ -156,6 +181,7 @@ export struct BrowsePage {
                   VideoCard({
                     item: item,
                     thumbUri: '',
+                    isNew: this.newPaths.includes(item.path),
                     source: this.source,
                     onOpen: () => this.open(item)
                   })
@@ -171,7 +197,14 @@ export struct BrowsePage {
                   Row({ space: 10 }) {
                     Text(item.isDir ? '📁' : '🎬').fontSize(22)
                     Column({ space: 2 }) {
-                      Text(item.name).fontSize(15).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Row({ space: 6 }) {
+                        Text(item.name).fontSize(15).maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                        if (!item.isDir && this.newPaths.includes(item.path)) {
+                          Text('NEW').fontSize(9).fontColor(Color.White).backgroundColor('#2a7')
+                            .padding({ left: 4, right: 4, top: 1, bottom: 1 }).borderRadius(3)
+                        }
+                      }.width('100%')
                       Text(item.isDir ? '文件夹' : `${(item.size / 1048576).toFixed(0)} MB`)
                         .fontSize(11).fontColor('#888')
                     }.alignItems(HorizontalAlign.Start).layoutWeight(1)

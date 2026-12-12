@@ -28,6 +28,7 @@ export struct PlayerPage {
   @State isDragging: boolean = false;
   @State locked: boolean = false;
   @State speed: number = 1;
+  // Index into cycleScale()'s modes; 0 is SCALED_ASPECT (letterbox default).
   @State scaleIndex: number = 0;
   @State showMore: boolean = false;
   @StorageProp('windowWidthVp') windowWidth: number = 360;
@@ -439,16 +440,17 @@ export struct PlayerPage {
     }
   }
 
-  // Cycles the video scale through the three modes this SDK exposes. FIT
-  // stretches to the window; FIT_CROP preserves the aspect ratio while filling
-  // it (cropping the overflow); SCALED_ASPECT preserves the aspect ratio and
-  // letterboxes instead.
+  // Cycles the video scale through the three modes this SDK exposes. The cycle
+  // starts at letterbox (SCALED_ASPECT, preserving the aspect ratio), the
+  // default applied by PlayerEngine on 'prepared'. FIT_CROP then preserves the
+  // aspect ratio while filling the window (cropping the overflow); FIT stretches
+  // to fill, distorting non-matching aspect ratios.
   private cycleScale(): void {
     this.scaleIndex = (this.scaleIndex + 1) % 3;
     const modes: media.VideoScaleType[] = [
-      media.VideoScaleType.VIDEO_SCALE_TYPE_FIT,
+      media.VideoScaleType.VIDEO_SCALE_TYPE_SCALED_ASPECT,
       media.VideoScaleType.VIDEO_SCALE_TYPE_FIT_CROP,
-      media.VideoScaleType.VIDEO_SCALE_TYPE_SCALED_ASPECT
+      media.VideoScaleType.VIDEO_SCALE_TYPE_FIT
     ];
     this.engine.setScale(modes[this.scaleIndex]);
   }
@@ -518,50 +520,42 @@ export struct PlayerPage {
   build() {
     NavDestination() {
       Stack() {
+        // Taps and drags are bound directly to the XComponent: its SURFACE is
+        // what receives the touch stream, so the handlers must live on the same
+        // node. (A transparent overlay Column above it never got the touches
+        // because the surface consumed them.) Single tap toggles the controls
+        // unless locked; double-tap, pan and long-press are in the gesture group.
         XComponent({ id: 'video', type: XComponentType.SURFACE, controller: this.xController })
           .width('100%').height('100%')
           .onLoad(() => {
             this.engine.attachSurface(this.xController.getXComponentSurfaceId());
           })
-        // Transparent, full-size gesture layer above the XComponent: the surface
-        // consumes touch events, so taps and drags must be captured by an
-        // overlay. It stays below the controls/error overlays, so buttons get
-        // taps first and this layer only sees the empty areas. A Column (rather
-        // than an empty Stack) is hit-testable even with no children, so the
-        // gestures below receive touches once the controls auto-hide.
-        Column() {
-        }
-          .width('100%').height('100%')
-          .backgroundColor('#01000000')
+          // Single-tap toggles the control overlay unless locked.
+          .onClick(() => {
+            if (!this.locked) {
+              this.showControls = !this.showControls;
+              if (this.showControls) {
+                this.scheduleControlsHide();
+              } else {
+                this.clearControlsTimer();
+              }
+            }
+          })
           .gesture(
             GestureGroup(GestureMode.Parallel,
-              GestureGroup(GestureMode.Exclusive,
-                // Double-tap seeks -10s on the left half and +10s on the right.
-                TapGesture({ count: 2 })
-                  .onAction((event: GestureEvent) => {
-                    if (this.locked || event.fingerList.length === 0) {
-                      return;
-                    }
-                    const x = event.fingerList[0].localX;
-                    if (x < this.windowWidth / 2) {
-                      this.jump(-10000);
-                    } else {
-                      this.jump(10000);
-                    }
-                  }),
-                // Single-tap toggles the control overlay unless locked.
-                TapGesture({ count: 1 })
-                  .onAction(() => {
-                    if (!this.locked) {
-                      this.showControls = !this.showControls;
-                      if (this.showControls) {
-                        this.scheduleControlsHide();
-                      } else {
-                        this.clearControlsTimer();
-                      }
-                    }
-                  })
-              ),
+              // Double-tap seeks -10s on the left half and +10s on the right.
+              TapGesture({ count: 2 })
+                .onAction((event: GestureEvent) => {
+                  if (this.locked || event.fingerList.length === 0) {
+                    return;
+                  }
+                  const x = event.fingerList[0].localX;
+                  if (x < this.windowWidth / 2) {
+                    this.jump(-10000);
+                  } else {
+                    this.jump(10000);
+                  }
+                }),
               // Horizontal drag previews a seek (positionMs only) and commits on
               // release; vertical drag adjusts window brightness on the left
               // half or volume on the right half.

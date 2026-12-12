@@ -25,6 +25,8 @@ const EIGHT_MIB: number = 8 * 1024 * 1024;
 const RETRY_DELAY_MS: number = 2000;
 // Soak mode logs a progress line at most once per interval.
 const SOAK_LOG_INTERVAL_MS: number = 30000;
+// Pacing between soak reads to approximate playback bitrate (avoid saturating).
+const SOAK_READ_DELAY_MS: number = 500;
 // BFS traversal stops descending once a directory reaches this depth (root = 0).
 const MAX_DEPTH: number = 3;
 // Video container extensions preferred when choosing a file to read.
@@ -179,6 +181,8 @@ async function runSoak(client: SmbClient, handle: number, size: number,
       log(`soak iter=${iter} elapsed=${((now - started) / 1000).toFixed(1)}s`);
       nextLog = now + SOAK_LOG_INTERVAL_MS;
     }
+    // Pace reads to approximate playback bitrate instead of max throughput.
+    await delay(SOAK_READ_DELAY_MS);
   }
 
   log(`soak done iter=${iter} elapsed=${((Date.now() - started) / 1000).toFixed(1)}s`);

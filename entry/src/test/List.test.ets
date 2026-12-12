@@ -6,6 +6,7 @@ import rangeParserTest from './RangeParser.test';
 import readAheadCacheTest from './ReadAheadCache.test';
 import pathJoinTest from './PathJoin.test';
 import libraryStoreTest from './LibraryStore.test';
+import progressRuleTest from './ProgressRule.test';
 
 export default function testsuite() {
   smokeTest();
@@ -16,4 +17,5 @@ export default function testsuite() {
   readAheadCacheTest();
   pathJoinTest();
   libraryStoreTest();
+  progressRuleTest();
 }

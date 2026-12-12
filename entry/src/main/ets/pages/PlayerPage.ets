@@ -5,6 +5,7 @@ import { MediaSource, PlaybackTarget } from '../service/media/MediaSource';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { SmbCredential } from '../service/smb/SmbClient';
 import { PlayerControls } from '../components/PlayerControls';
+import { ProgressStore, shouldResume } from '../service/play/ProgressStore';
 
 // Full-screen playback page. Owns the PlayerEngine plus the source stream it
 // opened; on disappear the engine is released first, then the source stream is
@@ -24,6 +25,9 @@ export struct PlayerPage {
   private currentTarget: PlaybackTarget | undefined = undefined;
   private timer: number = -1;
   private disposed: boolean = false;
+  private progressKey: string = '';
+  private lastSavedMs: number = -1;
+  private pendingSeekMs: number = -1;
   private xController: XComponentController = new XComponentController();
 
   async aboutToAppear(): Promise<void> {
@@ -45,6 +49,17 @@ export struct PlayerPage {
       if (this.disposed) {
         return;
       }
+      // Identify the file by size too, so a replaced file never resumes at a
+      // stale offset. stat() is cheap (one metadata round trip).
+      const info = await mediaSource.stat(this.params.path);
+      if (this.disposed) {
+        return;
+      }
+      this.progressKey = await ProgressStore.keyOf(this.params.sourceId, this.params.path, info.size);
+      const saved = AppContext.progressStore.get(this.progressKey);
+      if (saved !== undefined && shouldResume(saved.positionMs, saved.durationMs)) {
+        this.pendingSeekMs = saved.positionMs;
+      }
       const target = await mediaSource.openForPlayback(this.params.path);
       if (this.disposed) {
         await mediaSource.releasePlayback(target);
@@ -55,6 +70,14 @@ export struct PlayerPage {
         onState: (state: string) => {
           if (state === 'prepared') {
             this.durationMs = this.engine.duration();
+            if (this.pendingSeekMs > 0) {
+              this.engine.seek(this.pendingSeekMs);
+              this.positionMs = this.pendingSeekMs;
+              this.getUIContext().getPromptAction().showToast({
+                message: `从 ${this.format(this.pendingSeekMs)} 继续播放`
+              });
+              this.pendingSeekMs = -1;
+            }
           } else if (state === 'playing') {
             this.playing = true;
           } else if (state === 'paused' || state === 'completed') {
@@ -82,6 +105,7 @@ export struct PlayerPage {
         if (this.engine.duration() > 0) {
           this.durationMs = this.engine.duration();
         }
+        this.saveProgress();
       }, 500);
     } catch (e) {
       if (!this.disposed) {
@@ -101,6 +125,9 @@ export struct PlayerPage {
   }
 
   aboutToDisappear(): void {
+    // Save while the engine is still alive, before the release below. After
+    // `disposed` is set no further progress is written.
+    this.saveProgress();
     this.disposed = true;
     if (this.timer >= 0) {
       clearInterval(this.timer);
@@ -125,6 +152,37 @@ export struct PlayerPage {
     this.positionMs = next;
   }
 
+  private format(ms: number): string {
+    const total = Math.floor(ms / 1000);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  }
+
+  // Persists at most once per second of movement; skips when the duration is
+  // unknown, during a slider drag, and after the page has been disposed.
+  // lastSavedMs === -1 forces the next call (used by "restart from head").
+  private saveProgress(): void {
+    if (this.progressKey === '' || this.disposed || this.isDragging) {
+      return;
+    }
+    const pos = this.engine.position();
+    const duration = this.engine.duration();
+    if (duration <= 0) {
+      return;
+    }
+    if (this.lastSavedMs >= 0 && Math.abs(pos - this.lastSavedMs) < 1000) {
+      return;
+    }
+    this.lastSavedMs = pos;
+    AppContext.progressStore.put(this.progressKey, {
+      positionMs: pos,
+      durationMs: duration,
+      updatedAt: Date.now()
+    });
+    AppContext.progressStore.save();
+  }
+
   build() {
     NavDestination() {
       Stack() {
@@ -134,6 +192,14 @@ export struct PlayerPage {
             this.engine.attachSurface(this.xController.getXComponentSurfaceId());
           })
           .onClick(() => this.showControls = !this.showControls)
+          .gesture(LongPressGesture().onAction(() => {
+            // Restart from the head and clear the stored resume point so the
+            // next open starts at 0 too.
+            this.engine.seek(0);
+            this.positionMs = 0;
+            this.lastSavedMs = -1;
+            this.saveProgress();
+          }))
         if (this.error !== '') {
           Column({ space: 12 }) {
             Text(this.error).fontColor(Color.White)
@@ -151,6 +217,7 @@ export struct PlayerPage {
               // issue the command and let the engine state drive the icon.
               if (this.playing) {
                 this.engine.pause();
+                this.saveProgress();
               } else {
                 this.engine.play();
               }

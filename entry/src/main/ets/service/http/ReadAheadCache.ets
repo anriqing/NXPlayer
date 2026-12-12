@@ -24,6 +24,9 @@ export class WindowCache {
   private windowSize: number;
 
   constructor(reader: RangeReader, fileSize: number, windowSize: number) {
+    if (windowSize <= 0) {
+      throw new Error('windowSize must be positive');
+    }
     this.reader = reader;
     this.fileSize = fileSize;
     this.windowSize = windowSize;
@@ -37,9 +40,12 @@ export class WindowCache {
     const cached = this.windows.get(start);
     if (cached !== undefined) {
       this.hits++;
+      // Refresh recency: delete + re-insert so this key becomes most-recently-used.
+      this.windows.delete(start);
+      this.windows.set(start, cached);
       return cached;
     }
-    const length = Math.min(this.windowSize, this.fileSize - start);
+    const length = Math.max(0, Math.min(this.windowSize, this.fileSize - start));
     const data = await this.reader.read(start, length);
     this.windows.set(start, data);
     while (this.windows.size > 2) {
@@ -53,14 +59,22 @@ export class WindowCache {
   }
 
   async read(offset: number, length: number): Promise<ArrayBuffer> {
-    const out = new Uint8Array(length);
+    const effectiveEnd = Math.min(offset + length, this.fileSize);
+    const effectiveLength = Math.max(0, effectiveEnd - offset);
+    if (effectiveLength === 0) {
+      return new ArrayBuffer(0);
+    }
+    const out = new Uint8Array(effectiveLength);
     let written = 0;
     let pos = offset;
-    while (written < length) {
+    while (written < effectiveLength) {
       const winStart = Math.floor(pos / this.windowSize) * this.windowSize;
       const win = new Uint8Array(await this.windowAt(winStart));
       const inWin = pos - winStart;
-      const n = Math.min(length - written, win.length - inWin);
+      const n = Math.min(effectiveLength - written, win.length - inWin);
+      if (n <= 0) {
+        break;
+      }
       out.set(win.subarray(inWin, inWin + n), written);
       written += n;
       pos += n;

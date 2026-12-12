@@ -7,6 +7,7 @@ import readAheadCacheTest from './ReadAheadCache.test';
 import pathJoinTest from './PathJoin.test';
 import libraryStoreTest from './LibraryStore.test';
 import progressRuleTest from './ProgressRule.test';
+import recentAddedIndexTest from './RecentAddedIndex.test';
 
 export default function testsuite() {
   smokeTest();
@@ -18,4 +19,5 @@ export default function testsuite() {
   pathJoinTest();
   libraryStoreTest();
   progressRuleTest();
+  recentAddedIndexTest();
 }

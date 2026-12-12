@@ -64,6 +64,10 @@ export class LocalSource implements MediaSource {
     return items;
   }
 
+  sourceKind(): 'local' {
+    return 'local';
+  }
+
   async stat(path: string): Promise<MediaItem> {
     const uri = this.uriOf(path);
     const st = fs.statSync(uri);

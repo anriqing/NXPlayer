@@ -29,6 +29,8 @@ import reconnectPolicyTest from './ReconnectPolicy.test';
 import pinyinSearchTest from './PinyinSearch.test';
 import searchTextIndexTest from './SearchTextIndex.test';
 import searchHistoryStoreTest from './SearchHistoryStore.test';
+import thumbPolicyTest from './ThumbPolicy.test';
+import mediaSourceKindTest from './MediaSourceKind.test';
 import chapterProbeTest from './ChapterProbe.test';
 import timecodeTest from './Timecode.test';
 import capturePlanTest from './CapturePlan.test';
@@ -68,4 +70,6 @@ export default function testsuite() {
   chapterProbeTest();
   timecodeTest();
   capturePlanTest();
+  thumbPolicyTest();
+  mediaSourceKindTest();
 }

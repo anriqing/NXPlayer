@@ -6,6 +6,7 @@ import { MediaItem } from '../../model/Types';
 import { Limits, Paths } from '../../common/Constants';
 import { sha1Hex } from '../../utils/Hash';
 import { withTimeout } from '../../utils/Async';
+import { ThumbPolicy, ThumbSourceKind, ThumbToken } from './ThumbPolicy';
 
 interface QueueItem {
   source: MediaSource;
@@ -21,6 +22,11 @@ interface CachedThumb {
 }
 
 export type ThumbReady = (uri: string, meta?: MediaProbe) => void;
+
+interface ThumbWaiter {
+  callback: ThumbReady;
+  token: ThumbToken | undefined;
+}
 
 interface ThumbResult {
   uri: string;
@@ -45,8 +51,10 @@ export class ThumbnailService {
   // hash -> callbacks waiting for that thumbnail. One entry means at most one
   // queued job per unique file, however often a card is re-created by a list
   // toggle or refresh.
-  private pending: Map<string, ThumbReady[]> = new Map();
-  private running: boolean = false;
+  private pending: Map<string, ThumbWaiter[]> = new Map();
+  private activeTotal: number = 0;
+  private activeLocal: number = 0;
+  private activeSmb: number = 0;
   private playerPlaying: boolean = false;
   // Duration/resolution from the thumbnail probe is handed to this sink so the
   // library can show metadata without a second decode.
@@ -135,7 +143,11 @@ export class ThumbnailService {
     return `${dir}/${name}.jpg`;
   }
 
-  async request(source: MediaSource, item: MediaItem, onReady: ThumbReady): Promise<void> {
+  async request(source: MediaSource, item: MediaItem, onReady: ThumbReady,
+    token?: ThumbToken): Promise<void> {
+    if (token !== undefined && token.cancelled) {
+      return;
+    }
     const dir = this.dir();
     if (dir === '') {
       return;
@@ -144,56 +156,102 @@ export class ThumbnailService {
     const path = `${dir}/${hash}.jpg`;
     this.suppressed.delete(hash);
     if (fs.accessSync(path)) {
-      onReady(fileUri.getUriFromPath(path));
+      if (token === undefined || !token.cancelled) {
+        onReady(fileUri.getUriFromPath(path));
+      }
       return;
     }
     // Coalesce every waiter for this file into the single queued job.
     const waiting = this.pending.get(hash);
     if (waiting !== undefined) {
-      waiting.push(onReady);
+      waiting.push({ callback: onReady, token: token });
+      this.pump();
       return;
     }
-    this.pending.set(hash, [onReady]);
+    this.pending.set(hash, [{ callback: onReady, token: token }]);
     this.queue.push({ source: source, item: item, hash: hash, path: path });
-    await this.pump();
+    this.pump();
   }
 
-  // Single-consumer loop: ThumbnailService never runs two extractions at once,
-  // which keeps CPU/IO bounded while the grid scrolls.
-  private async pump(): Promise<void> {
-    if (this.running) {
+  // Bounded scheduler: local sources may use two decoders, SMB one (random
+  // reads are serialized in the transport), and playback forces a single
+  // worker. Jobs whose cards left the screen are dropped before they start.
+  private pump(): void {
+    while (true) {
+      const index = this.nextRunnableIndex();
+      if (index < 0) {
+        break;
+      }
+      const job = this.queue.splice(index, 1)[0];
+      if (!this.hasActiveWaiter(job.hash)) {
+        this.pending.delete(job.hash);
+        continue;
+      }
+      const kind: ThumbSourceKind = job.source.sourceKind();
+      this.activeTotal += 1;
+      if (kind === 'local') {
+        this.activeLocal += 1;
+      } else {
+        this.activeSmb += 1;
+      }
+      this.runJob(job).finally(() => {
+        this.activeTotal = Math.max(0, this.activeTotal - 1);
+        if (kind === 'local') {
+          this.activeLocal = Math.max(0, this.activeLocal - 1);
+        } else {
+          this.activeSmb = Math.max(0, this.activeSmb - 1);
+        }
+        if (this.queue.length > 0) {
+          this.pump();
+        } else if (this.activeTotal === 0) {
+          this.enforceCacheCap().catch((err: Error) => {
+            console.warn(`清理缩略图缓存失败: ${err.message}`);
+          });
+        }
+      });
+    }
+  }
+
+  private nextRunnableIndex(): number {
+    for (let i = 0; i < this.queue.length; i++) {
+      const kind = this.queue[i].source.sourceKind();
+      if (ThumbPolicy.canStart(kind, this.activeTotal, this.activeLocal,
+        this.activeSmb, this.playerPlaying)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private hasActiveWaiter(hash: string): boolean {
+    const waiting = this.pending.get(hash);
+    if (waiting === undefined) {
+      return false;
+    }
+    for (const waiter of waiting) {
+      if (waiter.token === undefined || !waiter.token.cancelled) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async runJob(job: QueueItem): Promise<void> {
+    if (this.playerPlaying) {
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 200));
+    }
+    if (!this.hasActiveWaiter(job.hash)) {
+      this.pending.delete(job.hash);
       return;
     }
-    this.running = true;
+    let result: ThumbResult = { uri: '', meta: { durationMs: 0, width: 0, height: 0 } };
     try {
-      while (this.queue.length > 0) {
-        const job = this.queue.shift();
-        if (job === undefined) {
-          break;
-        }
-        if (this.playerPlaying) {
-          await new Promise<void>((resolve) => setTimeout(() => resolve(), 200));
-        }
-        let result: ThumbResult = { uri: '', meta: { durationMs: 0, width: 0, height: 0 } };
-        try {
-          result = await this.generate(job);
-        } catch (e) {
-          // One bad file must not stall the queue; the next card still loads.
-          console.warn(`生成缩略图失败: ${(e as Error).message}`);
-        }
-        this.resolve(job.hash, result.uri, result.meta);
-      }
-      await this.enforceCacheCap();
-    } finally {
-      this.running = false;
-      // A request can arrive while the cap check above is awaiting; make sure
-      // the job it queued still gets picked up.
-      if (this.queue.length > 0) {
-        this.pump().catch((err: Error) => {
-          console.warn(`缩略图队列恢复失败: ${err.message}`);
-        });
-      }
+      result = await this.generate(job);
+    } catch (e) {
+      // One bad file must not stall the queue; the next card still loads.
+      console.warn(`生成缩略图失败: ${(e as Error).message}`);
     }
+    this.resolve(job.hash, result.uri, result.meta);
   }
 
   // Fans the result out to every card waiting on this file and forgets the
@@ -204,9 +262,12 @@ export class ThumbnailService {
       return;
     }
     this.pending.delete(hash);
-    for (const callback of waiting) {
+    for (const waiter of waiting) {
+      if (waiter.token !== undefined && waiter.token.cancelled) {
+        continue;
+      }
       try {
-        callback(uri, meta);
+        waiter.callback(uri, meta);
       } catch (e) {
         console.warn(`缩略图回调失败: ${(e as Error).message}`);
       }
@@ -285,6 +346,9 @@ export class ThumbnailService {
   // flight, so the target release stays in finally and a late pixel map is
   // released by keep() rather than leaking.
   private async generate(job: QueueItem): Promise<ThumbResult> {
+    if (!this.hasActiveWaiter(job.hash)) {
+      return { uri: '', meta: { durationMs: 0, width: 0, height: 0 } };
+    }
     const target = await job.source.openForFrame(job.item.path);
     const state: JobState = { pixelMap: undefined, closed: false };
     try {
@@ -330,6 +394,9 @@ export class ThumbnailService {
       probe = await FrameExtractor.probe(target);
     } catch (e) {
       console.warn(`读取元数据失败，按默认时间取帧: ${(e as Error).message}`);
+    }
+    if (!this.hasActiveWaiter(job.hash)) {
+      return { uri: '', meta: probe };
     }
     const position = this.defaultPosition(probe.durationMs);
     const pm = await this.extractWithFallback(target, position, probe.durationMs);

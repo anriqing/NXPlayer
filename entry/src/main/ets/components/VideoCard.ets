@@ -4,6 +4,7 @@ import { MediaSource } from '../service/media/MediaSource';
 import { MediaProbe } from '../service/media/FrameExtractor';
 import { AppContext } from '../common/AppContext';
 import { AppTheme } from '../service/theme/AppTheme';
+import { ThumbToken } from '../service/thumb/ThumbPolicy';
 import { Type } from '../common/Typography';
 import { FolderCoverLoader } from '../service/library/FolderCoverLoader';
 import { FolderTints } from '../utils/FolderTints';
@@ -34,6 +35,7 @@ export struct VideoCard {
   // Cleared on disappear so a thumbnail finishing after the card is recycled
   // cannot write @State on a dead component.
   private active: boolean = true;
+  private thumbToken: ThumbToken = new ThumbToken();
 
   // A user-picked frame cover always wins over the generated thumbnail.
   // CoverService versions its filenames, so the URI needs no cache-busting
@@ -83,7 +85,7 @@ export struct VideoCard {
           this.localDurationMs = meta.durationMs;
         }
       }
-    }).catch((err: Error) => {
+    }, this.thumbToken).catch((err: Error) => {
       console.warn(`请求缩略图失败: ${err.message}`);
     });
   }
@@ -93,11 +95,12 @@ export struct VideoCard {
       if (this.active) {
         this.localThumb = uri;
       }
-    });
+    }, this.thumbToken);
   }
 
   aboutToDisappear(): void {
     this.active = false;
+    this.thumbToken.cancel();
   }
 
   build() {

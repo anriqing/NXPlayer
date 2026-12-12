@@ -65,6 +65,10 @@ export class SmbSource implements MediaSource {
     return items;
   }
 
+  sourceKind(): 'smb' {
+    return 'smb';
+  }
+
   async stat(path: string): Promise<MediaItem> {
     return this.toItem(await this.client.stat(path));
   }

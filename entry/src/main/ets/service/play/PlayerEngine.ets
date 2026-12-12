@@ -52,9 +52,10 @@ export class PlayerEngine {
           player.surfaceId = this.surfaceId;
           this.requestPrepare();
         }
-      } else if (state === 'prepared') {
-        player.play();
       }
+      // No automatic play() on 'prepared': the page sequences the resume seek
+      // (if any) before starting playback. Calling play() while a seek is still
+      // in flight is rejected with 5400102 (operation not allowed).
     });
     player.on('error', (err: BusinessError) => {
       callbacks.onError(`无法播放（错误码 ${err.code}）`);
@@ -63,11 +64,31 @@ export class PlayerEngine {
   }
 
   play(): void {
-    this.player?.play();
+    const player = this.player;
+    if (player === undefined) {
+      return;
+    }
+    const state = player.state;
+    if (state !== 'prepared' && state !== 'paused' && state !== 'completed') {
+      return;
+    }
+    player.play().catch((err: BusinessError) => {
+      console.warn(`play 失败: ${err.message}`);
+    });
   }
 
   pause(): void {
-    this.player?.pause();
+    const player = this.player;
+    if (player === undefined) {
+      return;
+    }
+    const state = player.state;
+    if (state !== 'playing' && state !== 'paused') {
+      return;
+    }
+    player.pause().catch((err: BusinessError) => {
+      console.warn(`pause 失败: ${err.message}`);
+    });
   }
 
   isPlaying(): boolean {
@@ -83,12 +104,18 @@ export class PlayerEngine {
   }
 
   async seek(ms: number): Promise<void> {
-    if (this.player !== undefined) {
-      try {
-        await this.player.seek(ms, media.SeekMode.SEEK_PREV_SYNC);
-      } catch (err) {
-        console.warn(`seek 失败: ${(err as BusinessError).message}`);
-      }
+    const player = this.player;
+    if (player === undefined) {
+      return;
+    }
+    const state = player.state;
+    if (state !== 'prepared' && state !== 'playing' && state !== 'paused' && state !== 'completed') {
+      return;
+    }
+    try {
+      await player.seek(ms, media.SeekMode.SEEK_PREV_SYNC);
+    } catch (err) {
+      console.warn(`seek 失败: ${(err as BusinessError).message}`);
     }
   }
 
@@ -97,9 +124,19 @@ export class PlayerEngine {
   // `rate` is a playback speed multiplier (1.0 is normal speed), clamped to the
   // range AVPlayer reliably supports.
   async setSpeed(rate: number): Promise<void> {
-    if (this.player !== undefined) {
+    const player = this.player;
+    if (player === undefined) {
+      return;
+    }
+    const state = player.state;
+    if (state !== 'prepared' && state !== 'playing' && state !== 'paused') {
+      return;
+    }
+    try {
       const clamped = Math.min(8.0, Math.max(0.125, rate));
-      this.player.setPlaybackRate(clamped);
+      await player.setPlaybackRate(clamped);
+    } catch (err) {
+      console.warn(`设置倍速失败: ${(err as BusinessError).message}`);
     }
   }
 

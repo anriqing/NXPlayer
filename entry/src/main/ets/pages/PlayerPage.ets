@@ -55,6 +55,9 @@ export struct PlayerPage {
   private lastSavedMs: number = -1;
   private pendingSeekMs: number = -1;
   private resumeSeekPending: boolean = false;
+  // Guards against a duplicate 'prepared' event (or a late one after a retry)
+  // kicking off the resume-seek-then-play sequence twice.
+  private autoPlayScheduled: boolean = false;
   // Set by 从头播放 until the engine actually reports the head position, so the
   // periodic poll / exit save cannot persist the pre-seek position.
   private restartPending: boolean = false;
@@ -117,11 +120,15 @@ export struct PlayerPage {
         onState: (state: string) => {
           if (state === 'prepared') {
             this.durationMs = this.engine.duration();
-            if (this.pendingSeekMs > 0) {
-              this.applyResumeSeek(this.pendingSeekMs).catch((err: Error) => {
-                console.warn(`续播失败: ${err.message}`);
-              });
+            if (this.autoPlayScheduled) {
+              return;
             }
+            this.autoPlayScheduled = true;
+            const pending = this.pendingSeekMs;
+            this.pendingSeekMs = -1;
+            this.startAfterPrepared(pending).catch((err: Error) => {
+              console.warn(`自动播放失败: ${err.message}`);
+            });
           } else if (state === 'playing') {
             this.playing = true;
             this.playbackStarted = true;
@@ -208,6 +215,7 @@ export struct PlayerPage {
     this.lastSavedMs = -1;
     this.pendingSeekMs = -1;
     this.resumeSeekPending = false;
+    this.autoPlayScheduled = false;
     this.restartPending = false;
     const target = this.currentTarget;
     this.currentTarget = undefined;
@@ -327,26 +335,33 @@ export struct PlayerPage {
     }, 2000);
   }
 
-  // Seeks to the stored position once the player is prepared. Until the seek
-  // resolves, saveProgress() must not persist: AVPlayer still reports the old
-  // position, which would overwrite the resume point with 0.
-  private async applyResumeSeek(ms: number): Promise<void> {
-    this.resumeSeekPending = true;
-    try {
-      await this.engine.seek(ms);
-    } catch (err) {
-      console.warn(`续播跳转失败: ${(err as Error).message}`);
+  // Runs once the player reports 'prepared': seeks to the stored position (if
+  // any) and only then starts playback. On the SMB path the seek is still in
+  // flight for a while, and issuing play() meanwhile makes AVPlayer reject with
+  // 5400102 (operation not allowed), so the two must be sequenced, never
+  // parallel. Until the seek resolves, saveProgress() must not persist: AVPlayer
+  // still reports the old position, which would overwrite the resume point.
+  private async startAfterPrepared(pending: number): Promise<void> {
+    if (pending > 0) {
+      this.resumeSeekPending = true;
+      try {
+        await this.engine.seek(pending);
+        if (!this.disposed) {
+          this.positionMs = this.engine.position();
+          this.lastSavedMs = this.positionMs;
+          this.getUIContext().getPromptAction().showToast({
+            message: `从 ${TimeFormat.duration(pending)} 继续播放`
+          });
+        }
+      } catch (err) {
+        console.warn(`续播跳转失败: ${(err as Error).message}`);
+      } finally {
+        this.resumeSeekPending = false;
+      }
     }
-    if (this.disposed) {
-      return;
+    if (!this.disposed) {
+      this.engine.play();
     }
-    this.positionMs = this.engine.position();
-    this.lastSavedMs = this.positionMs;
-    this.resumeSeekPending = false;
-    this.getUIContext().getPromptAction().showToast({
-      message: `从 ${TimeFormat.duration(ms)} 继续播放`
-    });
-    this.pendingSeekMs = -1;
   }
 
   // Persists at most once per second of movement; skips when the duration is
@@ -464,26 +479,38 @@ export struct PlayerPage {
           .onLoad(() => {
             this.engine.attachSurface(this.xController.getXComponentSurfaceId());
           })
-          .onClick(() => {
-            if (!this.locked) {
-              this.showControls = !this.showControls;
-            }
-          })
+        // Transparent, full-size gesture layer above the XComponent: the surface
+        // consumes touch events, so taps and drags must be captured by an
+        // overlay. It stays below the controls/error overlays, so buttons get
+        // taps first and this layer only sees the empty areas.
+        Stack() {
+        }
+          .width('100%').height('100%')
+          .backgroundColor('#01000000')
           .gesture(
             GestureGroup(GestureMode.Parallel,
-              // Double-tap seeks -10s on the left half and +10s on the right.
-              TapGesture({ count: 2 })
-                .onAction((event: GestureEvent) => {
-                  if (this.locked || event.fingerList.length === 0) {
-                    return;
-                  }
-                  const x = event.fingerList[0].localX;
-                  if (x < this.windowWidth / 2) {
-                    this.jump(-10000);
-                  } else {
-                    this.jump(10000);
-                  }
-                }),
+              GestureGroup(GestureMode.Exclusive,
+                // Double-tap seeks -10s on the left half and +10s on the right.
+                TapGesture({ count: 2 })
+                  .onAction((event: GestureEvent) => {
+                    if (this.locked || event.fingerList.length === 0) {
+                      return;
+                    }
+                    const x = event.fingerList[0].localX;
+                    if (x < this.windowWidth / 2) {
+                      this.jump(-10000);
+                    } else {
+                      this.jump(10000);
+                    }
+                  }),
+                // Single-tap toggles the control overlay unless locked.
+                TapGesture({ count: 1 })
+                  .onAction(() => {
+                    if (!this.locked) {
+                      this.showControls = !this.showControls;
+                    }
+                  })
+              ),
               // Horizontal drag previews a seek (positionMs only) and commits on
               // release; vertical drag adjusts window brightness on the left
               // half or volume on the right half.

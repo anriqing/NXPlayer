@@ -15,9 +15,17 @@ export struct VideoCard {
   source: MediaSource | undefined = undefined;
   onOpen: () => void = () => {};
   @State localThumb: string = '';
+  // Bumped whenever a cover is created or removed; re-evaluating build() picks
+  // up the new cover file for every on-screen card without a page reload.
+  @StorageLink('coverRefreshToken') coverToken: number = 0;
   // Cleared on disappear so a thumbnail finishing after the card is recycled
   // cannot write @State on a dead component.
   private active: boolean = true;
+
+  // A user-picked frame cover always wins over the generated thumbnail.
+  private coverUri(): string {
+    return AppContext.cover.coverUri(`${this.item.sourceId}${String.fromCharCode(0)}${this.item.path}`);
+  }
 
   aboutToAppear(): void {
     if (this.item.isDir || !this.item.playable || this.source === undefined) {
@@ -40,7 +48,9 @@ export struct VideoCard {
   build() {
     Column() {
       Stack({ alignContent: Alignment.Center }) {
-        if (this.localThumb !== '') {
+        if (this.coverUri() !== '') {
+          Image(this.coverUri()).width('100%').height('100%').objectFit(ImageFit.Cover)
+        } else if (this.localThumb !== '') {
           Image(this.localThumb).width('100%').height('100%').objectFit(ImageFit.Cover)
         } else {
           Column() {

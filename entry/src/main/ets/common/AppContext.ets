@@ -44,5 +44,7 @@ export class AppContext {
     AppContext.thumb = new ThumbnailService();
     AppContext.thumb.configure(context.cacheDir);
     AppContext.cover = new CoverService();
+    AppContext.cover.configure(files);
+    AppContext.cover.load();
   }
 }

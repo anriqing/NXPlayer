@@ -33,6 +33,7 @@ export struct PlayerControls {
           Button('锁').onClick(() => this.onLock())
           Button('倍速').onClick(() => this.onSpeed(1.5))
           Button('比例').onClick(() => this.onScale())
+          Button('⋮').onClick(() => this.onMore())
         }.width('100%').padding(12)
         Blank()
         Row({ space: 8 }) {

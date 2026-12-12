@@ -12,6 +12,8 @@ import { FileType } from '../utils/FileType';
 import { VideoCard } from '../components/VideoCard';
 import { RecentGroupHeader } from '../components/RecentGroupHeader';
 import { EmptyState } from '../components/EmptyState';
+import { DetailsSheet } from '../components/DetailsSheet';
+import { CoverPickerDialog } from '../components/CoverPickerDialog';
 import { Limits, Paths } from '../common/Constants';
 
 // ArkTS forbids structural typing, so MediaSource cannot be passed to scanAll's
@@ -45,6 +47,11 @@ export struct RecentAddedPage {
   @State scanning: boolean = false;
   @State scannedCount: number = 0;
   @State partial: boolean = false;
+  // Long-press action sheet + cover picker share the same selected entry.
+  @State selected: RecentEntry | undefined = undefined;
+  @State detailsVisible: boolean = false;
+  @State showCoverPicker: boolean = false;
+  @State pickerSource: MediaSource | undefined = undefined;
   private token: ScanToken = new ScanToken();
   // Every scan() gets a generation; only the newest one may clear `scanning`
   // or reload the cache, so a cancelled run cannot clobber a newer one.
@@ -58,6 +65,9 @@ export struct RecentAddedPage {
     this.indexStore = new RecentIndexStore(`${files}/${Paths.RECENT_DIR}`);
     this.reloadCache();
     this.scan(false);
+    this.preloadSources().catch((err: Error) => {
+      console.warn(`预加载来源失败: ${err.message}`);
+    });
   }
 
   aboutToDisappear(): void {
@@ -194,6 +204,100 @@ export struct RecentAddedPage {
     return isEntryNew(entry, source.baselineAt, Date.now());
   }
 
+  // VideoCard resolves its MediaSource once in aboutToAppear, so a card created
+  // before preloadSources() finished would never request a thumbnail. Folding
+  // source readiness into the ForEach key recreates just those cards once their
+  // source is available.
+  private cardKey(entry: RecentEntry): string {
+    const ready = this.mediaSources.get(entry.sourceId) === undefined ? '0' : '1';
+    return `${entry.key}|${ready}`;
+  }
+
+  private async resolveSource(sourceId: string): Promise<MediaSource | undefined> {
+    const cached = this.mediaSources.get(sourceId);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const source = AppContext.sourceStore.get(sourceId);
+    if (source === undefined) {
+      return undefined;
+    }
+    const credential = await AppContext.credentials.get(source.id);
+    const cred: SmbCredential = credential === undefined
+      ? { user: '', password: '', domain: '' }
+      : credential;
+    try {
+      const created = await MediaSourceFactory.create(source, AppContext.httpServer, cred);
+      this.mediaSources.set(source.id, created);
+      return created;
+    } catch (e) {
+      return undefined;
+    }
+  }
+
+  // Resolves every enabled source so thumbnails and cover extraction work
+  // without a scan. Reassigning entries mirrors the new readiness into the
+  // ForEach keys (see cardKey).
+  private async preloadSources(): Promise<void> {
+    for (const source of this.sources) {
+      await this.resolveSource(source.id);
+    }
+    this.entries = this.entries.slice();
+  }
+
+  private async startPickCover(): Promise<void> {
+    const entry = this.selected;
+    this.detailsVisible = false;
+    if (entry === undefined) {
+      return;
+    }
+    const source = await this.resolveSource(entry.sourceId);
+    if (source === undefined) {
+      this.getUIContext().getPromptAction().showToast({ message: '来源不可用' });
+      this.selected = undefined;
+      return;
+    }
+    this.pickerSource = source;
+    this.showCoverPicker = true;
+  }
+
+  private async applyCover(entry: RecentEntry, positionMs: number): Promise<void> {
+    const mediaSource = await this.resolveSource(entry.sourceId);
+    if (mediaSource === undefined) {
+      this.getUIContext().getPromptAction().showToast({ message: '来源不可用' });
+    } else {
+      try {
+        await AppContext.cover.setCover(entry.key, mediaSource, entry.path, positionMs);
+        this.getUIContext().getPromptAction().showToast({ message: '已设为封面' });
+        AppStorage.setOrCreate('coverRefreshToken', Date.now());
+      } catch (e) {
+        console.warn(`设置封面失败: ${(e as Error).message}`);
+        this.getUIContext().getPromptAction().showToast({ message: '取帧失败，请重试' });
+      }
+    }
+    this.pickerSource = undefined;
+    this.selected = undefined;
+  }
+
+  private hideEntry(entry: RecentEntry): void {
+    const list = this.indexStore.load(entry.sourceId);
+    for (const e of list) {
+      if (e.key === entry.key) {
+        e.hidden = true;
+      }
+    }
+    this.indexStore.save(entry.sourceId, list);
+    this.reloadCache();
+    this.selected = undefined;
+  }
+
+  private restoreCover(entry: RecentEntry): void {
+    AppContext.cover.restoreDefault(entry.key);
+    AppStorage.setOrCreate('coverRefreshToken', Date.now());
+    this.getUIContext().getPromptAction().showToast({ message: '已恢复默认封面' });
+    this.selected = undefined;
+  }
+
   private toItem(entry: RecentEntry): MediaItem {
     return {
       sourceId: entry.sourceId,
@@ -220,10 +324,14 @@ export struct RecentAddedPage {
             source: this.mediaSources.get(entry.sourceId),
             onOpen: () => this.open(entry)
           })
+            .gesture(LongPressGesture().onAction(() => {
+              this.selected = entry;
+              this.detailsVisible = true;
+            }))
         }
         .padding({ left: 16, right: 16, bottom: 8 })
         .opacity(entry.missing === true ? 0.35 : 1)
-      }, (entry: RecentEntry) => entry.key)
+      }, (entry: RecentEntry) => this.cardKey(entry))
     }
   }
 
@@ -244,7 +352,8 @@ export struct RecentAddedPage {
 
   build() {
     NavDestination() {
-      Column() {
+      Stack() {
+        Column() {
         Row({ space: 8 }) {
           Button('←').onClick(() => this.pathStack.pop())
           Select(this.filterOptions())
@@ -289,6 +398,63 @@ export struct RecentAddedPage {
           this.scan(true);
         })
         .layoutWeight(1)
+        }
+        .width('100%')
+        .height('100%')
+
+        if (this.detailsVisible && this.selected !== undefined) {
+          DetailsSheet({
+            entry: this.selected,
+            onPlay: () => {
+              const entry = this.selected;
+              this.detailsVisible = false;
+              if (entry !== undefined) {
+                this.open(entry);
+              }
+            },
+            onPickCover: () => {
+              this.startPickCover().catch((err: Error) => {
+                console.warn(`打开取封面弹窗失败: ${err.message}`);
+              });
+            },
+            onRestore: () => {
+              const entry = this.selected;
+              this.detailsVisible = false;
+              if (entry !== undefined) {
+                this.restoreCover(entry);
+              }
+            },
+            onHide: () => {
+              const entry = this.selected;
+              this.detailsVisible = false;
+              if (entry !== undefined) {
+                this.hideEntry(entry);
+              }
+            }
+          })
+        }
+
+        if (this.showCoverPicker && this.selected !== undefined) {
+          CoverPickerDialog({
+            source: this.pickerSource,
+            path: this.selected.path,
+            durationMs: this.selected.durationMs ?? 0,
+            onApplied: (ms: number) => {
+              const entry = this.selected;
+              this.showCoverPicker = false;
+              if (entry !== undefined) {
+                this.applyCover(entry, ms).catch((err: Error) => {
+                  console.warn(`设置封面失败: ${err.message}`);
+                });
+              }
+            },
+            onCancel: () => {
+              this.showCoverPicker = false;
+              this.pickerSource = undefined;
+              this.selected = undefined;
+            }
+          })
+        }
       }
       .width('100%')
       .height('100%')

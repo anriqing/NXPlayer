@@ -28,6 +28,7 @@ export struct PlayerPage {
   @State locked: boolean = false;
   @State speed: number = 1;
   @State scaleIndex: number = 0;
+  @State showMore: boolean = false;
   @StorageProp('windowWidthVp') windowWidth: number = 360;
   private engine: PlayerEngine = new PlayerEngine();
   private volume: VolumeController = new VolumeController((v: number) => this.engine.setVolume(v));
@@ -186,6 +187,56 @@ export struct PlayerPage {
       console.warn(`跳转失败: ${err.message}`);
     });
     this.positionMs = next;
+  }
+
+  // Same NUL-separated key CoverService and ThumbnailService use.
+  private coverKey(): string {
+    return `${this.params.sourceId}${String.fromCharCode(0)}${this.params.path}`;
+  }
+
+  // Stores the frame currently on screen as this file's cover.
+  private async setCoverFromCurrent(): Promise<void> {
+    if (this.source === undefined) {
+      return;
+    }
+    try {
+      const pos = this.engine.position();
+      await AppContext.cover.setCover(this.coverKey(), this.source, this.params.path, pos);
+      this.getUIContext().getPromptAction().showToast({ message: '已设为封面' });
+      AppStorage.setOrCreate('coverRefreshToken', Date.now());
+    } catch (e) {
+      console.warn(`设置封面失败: ${(e as Error).message}`);
+      this.getUIContext().getPromptAction().showToast({ message: '取帧失败，请重试' });
+    }
+  }
+
+  private async jumpToCover(): Promise<void> {
+    const meta = AppContext.cover.get(this.coverKey());
+    if (meta === undefined) {
+      this.getUIContext().getPromptAction().showToast({ message: '还没有自定义封面' });
+      return;
+    }
+    await this.engine.seek(meta.coverTimeMs);
+    this.positionMs = meta.coverTimeMs;
+  }
+
+  // Restarts playback and drops the stored resume point so leaving right after
+  // (which force-saves the current position) does not resurrect the old one.
+  private restartFromBeginning(): void {
+    this.pendingSeekMs = -1;
+    this.positionMs = 0;
+    this.lastSavedMs = 0;
+    if (this.progressKey !== '') {
+      AppContext.progressStore.put(this.progressKey, {
+        positionMs: 0,
+        durationMs: this.engine.duration(),
+        updatedAt: Date.now()
+      });
+      AppContext.progressStore.save();
+    }
+    this.engine.seek(0).catch((err: Error) => {
+      console.warn(`从头播放失败: ${err.message}`);
+    });
   }
 
   // Seeks to the stored position once the player is prepared. Until the seek
@@ -480,8 +531,37 @@ export struct PlayerPage {
             onScale: () => this.cycleScale(),
             onLock: () => {
               this.locked = !this.locked;
+            },
+            onMore: () => {
+              this.showMore = !this.showMore;
             }
           })
+        }
+        if (this.showMore) {
+          Column({ space: 12 }) {
+            Button('用当前画面作封面').width('100%').onClick(() => {
+              this.showMore = false;
+              this.setCoverFromCurrent().catch((err: Error) => {
+                console.warn(`设置封面失败: ${err.message}`);
+              });
+            })
+            Button('回到封面帧').width('100%').onClick(() => {
+              this.showMore = false;
+              this.jumpToCover().catch((err: Error) => {
+                console.warn(`跳转封面帧失败: ${err.message}`);
+              });
+            })
+            Button('从头播放').width('100%').onClick(() => {
+              this.showMore = false;
+              this.restartFromBeginning();
+            })
+            Button('关闭').width('100%').onClick(() => this.showMore = false)
+          }
+          .width(180)
+          .padding(16)
+          .backgroundColor('#CC000000')
+          .borderRadius(12)
+          .position({ x: '55%', y: '18%' })
         }
       }.width('100%').height('100%').backgroundColor(Color.Black)
     }

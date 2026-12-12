@@ -24,8 +24,10 @@ export class SmbSource implements MediaSource {
   private source: Source;
   private client: SmbClient;
   private server: LocalHttpServer;
-  private handles: Map<string, number> = new Map();
-  private fileIds: Map<string, string> = new Map();
+  // Keyed by the per-stream fileId, not by path: a file may be open twice at
+  // once (playback + frame extraction for a cover), and releasing one stream
+  // must never close or untrack the other.
+  private handlesByFileId: Map<string, number> = new Map();
 
   constructor(source: Source, client: SmbClient, server: LocalHttpServer) {
     this.source = source;
@@ -71,9 +73,8 @@ export class SmbSource implements MediaSource {
     const st = await this.client.stat(path);
     await this.server.ensureStarted();
     const handle = await this.client.open(path);
-    this.handles.set(path, handle);
     const fileId = this.server.register(st.name, st.size, new SmbReader(this.client, handle));
-    this.fileIds.set(path, fileId);
+    this.handlesByFileId.set(fileId, handle);
     return {
       kind: TargetKind.HTTP,
       fd: -1,
@@ -90,11 +91,10 @@ export class SmbSource implements MediaSource {
 
   async releasePlayback(target: PlaybackTarget): Promise<void> {
     this.server.unregister(target.fileId);
-    this.fileIds.delete(target.path);
-    const handle = this.handles.get(target.path);
+    const handle = this.handlesByFileId.get(target.fileId);
     if (handle !== undefined) {
+      this.handlesByFileId.delete(target.fileId);
       await this.client.close(handle);
-      this.handles.delete(target.path);
     }
   }
 

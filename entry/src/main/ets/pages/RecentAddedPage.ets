@@ -40,6 +40,7 @@ export struct RecentAddedPage {
   @State entries: RecentEntry[] = [];
   @State scanning: boolean = false;
   @State scannedCount: number = 0;
+  @State partial: boolean = false;
   private token: ScanToken = new ScanToken();
   // Every scan() gets a generation; only the newest one may clear `scanning`
   // or reload the cache, so a cancelled run cannot clobber a newer one.
@@ -82,26 +83,29 @@ export struct RecentAddedPage {
     const token = this.token;
     const gen = ++this.scanGen;
     this.scanning = true;
+    this.partial = false;
     this.scannedCount = 0;
-    for (const source of this.visibleSources()) {
-      if (gen !== this.scanGen || token.cancelled) {
-        return;
+    try {
+      for (const source of this.visibleSources()) {
+        if (gen !== this.scanGen || token.cancelled) {
+          return;
+        }
+        const skip = !full && source.baselineDone &&
+          Date.now() - source.lastScanAt < Limits.INCREMENTAL_MIN_INTERVAL_MS;
+        if (skip) {
+          continue;
+        }
+        const base = this.scannedCount;
+        await this.scanOne(source, token, (count: number) => {
+          this.scannedCount = base + count;
+        });
       }
-      const skip = !full && source.baselineDone &&
-        Date.now() - source.lastScanAt < Limits.INCREMENTAL_MIN_INTERVAL_MS;
-      if (skip) {
-        continue;
+    } finally {
+      if (gen === this.scanGen) {
+        this.scanning = false;
+        this.reloadCache();
       }
-      const base = this.scannedCount;
-      await this.scanOne(source, token, (count: number) => {
-        this.scannedCount = base + count;
-      });
     }
-    if (gen !== this.scanGen) {
-      return;
-    }
-    this.scanning = false;
-    this.reloadCache();
   }
 
   private async scanOne(source: Source, token: ScanToken, onProgress: (count: number) => void): Promise<void> {
@@ -130,24 +134,34 @@ export struct RecentAddedPage {
     if (token.cancelled) {
       return;
     }
+    // Truncation or timeout means the tree was not fully visited; the merge
+    // must not mark unseen entries missing, and the source must not be marked
+    // baseline-complete (it will be retried on the next entry).
+    const partial = result.truncated || result.timedOut === true;
+    if (partial) {
+      this.partial = true;
+    }
     const now = Date.now();
     const input: MergeInput = {
       sourceId: source.id,
       items: result.entries,
       scanStart: scanStart,
-      baselineMode: baselineMode
+      baselineMode: baselineMode,
+      partial: partial
     };
     const merged = mergeEntries(this.indexStore.load(source.id), input, now);
     this.indexStore.save(source.id, merged);
-    const stored = AppContext.sourceStore.get(source.id);
-    const target = stored === undefined ? source : stored;
-    target.lastScanAt = now;
-    if (baselineMode) {
-      target.baselineDone = true;
-      // Must be > scanStart or every baseline entry would count as NEW.
-      target.baselineAt = Math.max(now, scanStart + 1);
+    if (!partial) {
+      const stored = AppContext.sourceStore.get(source.id);
+      const target = stored === undefined ? source : stored;
+      target.lastScanAt = now;
+      if (baselineMode) {
+        target.baselineDone = true;
+        // Must be > scanStart or every baseline entry would count as NEW.
+        target.baselineAt = Math.max(now, scanStart + 1);
+      }
+      AppContext.sourceStore.update(target);
     }
-    AppContext.sourceStore.update(target);
   }
 
   private open(entry: RecentEntry): void {
@@ -164,8 +178,10 @@ export struct RecentAddedPage {
 
   private isNewEntry(entry: RecentEntry): boolean {
     const source = AppContext.sourceStore.get(entry.sourceId);
-    const baselineAt = source === undefined ? 0 : (source.baselineAt ?? 0);
-    return isEntryNew(entry, baselineAt, Date.now());
+    if (source === undefined) {
+      return false;
+    }
+    return isEntryNew(entry, source.baselineAt ?? 0, Date.now());
   }
 
   private toItem(entry: RecentEntry): MediaItem {
@@ -228,6 +244,9 @@ export struct RecentAddedPage {
               this.filterSourceId = index === 0 ? '' : this.sources[index - 1].id;
               this.reloadCache();
             })
+          if (this.partial) {
+            Text('扫描未完成').fontSize(12).fontColor('#c80')
+          }
           Blank()
           if (this.scanning) {
             Text(`扫描中 ${this.scannedCount}`).fontSize(12).fontColor('#888')
@@ -244,10 +263,10 @@ export struct RecentAddedPage {
             List({ space: 4 }) {
               ListItem() {
                 Column() {
-                  this.groupContent('今天', this.groupEntries.get(TimeGroup.TODAY) ?? [])
-                  this.groupContent('昨天', this.groupEntries.get(TimeGroup.YESTERDAY) ?? [])
-                  this.groupContent('本周', this.groupEntries.get(TimeGroup.THIS_WEEK) ?? [])
-                  this.groupContent('更早', this.groupEntries.get(TimeGroup.EARLIER) ?? [])
+                  this.groupContent('今天', this.groupedEntries.get(TimeGroup.TODAY) ?? [])
+                  this.groupContent('昨天', this.groupedEntries.get(TimeGroup.YESTERDAY) ?? [])
+                  this.groupContent('本周', this.groupedEntries.get(TimeGroup.THIS_WEEK) ?? [])
+                  this.groupContent('更早', this.groupedEntries.get(TimeGroup.EARLIER) ?? [])
                 }
                 .width('100%')
               }
@@ -267,7 +286,7 @@ export struct RecentAddedPage {
     .hideTitleBar(true)
   }
 
-  private get groupEntries(): Map<TimeGroup, RecentEntry[]> {
+  private get groupedEntries(): Map<TimeGroup, RecentEntry[]> {
     return groupEntries(this.entries, Date.now());
   }
 }

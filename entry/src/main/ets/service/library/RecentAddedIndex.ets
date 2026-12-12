@@ -22,6 +22,9 @@ export interface MergeInput {
   items: MediaItem[];
   scanStart: number;
   baselineMode: boolean;
+  // A partial scan (timed out or entry-capped) did not see the whole tree, so
+  // unseen old entries must be kept verbatim rather than marked missing.
+  partial?: boolean;
 }
 
 export function mergeEntries(oldEntries: RecentEntry[], input: MergeInput, now: number): RecentEntry[] {
@@ -52,6 +55,12 @@ export function mergeEntries(oldEntries: RecentEntry[], input: MergeInput, now: 
   }
   oldMap.forEach((prev: RecentEntry, key: string) => {
     if (seen.has(key)) {
+      return;
+    }
+    if (input.partial === true) {
+      // Did not finish scanning: absence proves nothing, so keep the entry
+      // exactly as it was (missing/lastSeen untouched, no 7-day cleanup).
+      result.push(prev);
       return;
     }
     if (now - prev.lastSeen > Limits.MISSING_CLEANUP_DAYS * 86400000) {

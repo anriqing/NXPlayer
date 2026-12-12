@@ -114,5 +114,28 @@ export default function recentAddedIndexTest() {
       };
       expect(isEntryNew(entry, now - 86400000, now)).assertFalse();
     });
+    it('partialScanKeepsUnseenEntry', 0, () => {
+      const now = Date.now();
+      const t0 = now - 10000;
+      const old = mergeEntries([], {
+        sourceId: 's1',
+        items: [item('a.mkv', t0), item('b.mkv', t0)],
+        scanStart: t0,
+        baselineMode: true
+      }, t0);
+      const aLastSeen = old.find((e) => e.name === 'a.mkv')?.lastSeen;
+      const out = mergeEntries(old, {
+        sourceId: 's1',
+        items: [item('b.mkv', t0)], // a.mkv not seen because the scan was partial
+        scanStart: now,
+        baselineMode: false,
+        partial: true
+      }, now);
+      const a = out.find((e) => e.name === 'a.mkv');
+      expect(a !== undefined).assertTrue();
+      expect(a?.missing).assertFalse();
+      expect(a?.lastSeen).assertEqual(aLastSeen);
+      expect(out.find((e) => e.name === 'b.mkv')?.lastSeen).assertEqual(now);
+    });
   });
 }

@@ -23,9 +23,14 @@ export async function scanAll(source: ScanSource, token: ScanToken, onProgress: 
   const queue: string[] = [''];
   const entries: MediaItem[] = [];
   let truncated = false;
+  let timedOut = false;
   const deadline = Date.now() + Limits.SCAN_TIMEOUT_MS;
   while (queue.length > 0) {
-    if (token.cancelled || Date.now() > deadline) {
+    if (token.cancelled) {
+      break;
+    }
+    if (Date.now() > deadline) {
+      timedOut = true;
       break;
     }
     const dir = queue.shift();
@@ -63,5 +68,5 @@ export async function scanAll(source: ScanSource, token: ScanToken, onProgress: 
       break;
     }
   }
-  return { entries: entries, truncated: truncated };
+  return { entries: entries, truncated: truncated, timedOut: timedOut };
 }

@@ -63,4 +63,5 @@ export interface ProgressRecord {
 export interface ScanResult {
   entries: MediaItem[];
   truncated: boolean;
+  timedOut?: boolean;
 }

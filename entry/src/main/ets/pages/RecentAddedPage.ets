@@ -415,10 +415,10 @@ export struct RecentAddedPage {
             List({ space: 4 }) {
               ListItem() {
                 Column() {
-                  this.groupContent('今天', this.groupedEntries.get(TimeGroup.TODAY) ?? [])
-                  this.groupContent('昨天', this.groupedEntries.get(TimeGroup.YESTERDAY) ?? [])
-                  this.groupContent('本周', this.groupedEntries.get(TimeGroup.THIS_WEEK) ?? [])
-                  this.groupContent('更早', this.groupedEntries.get(TimeGroup.EARLIER) ?? [])
+                  this.groupContent('今天', this.groupedEntries().get(TimeGroup.TODAY) ?? [])
+                  this.groupContent('昨天', this.groupedEntries().get(TimeGroup.YESTERDAY) ?? [])
+                  this.groupContent('本周', this.groupedEntries().get(TimeGroup.THIS_WEEK) ?? [])
+                  this.groupContent('更早', this.groupedEntries().get(TimeGroup.EARLIER) ?? [])
                 }
                 .width('100%')
               }
@@ -516,7 +516,7 @@ export struct RecentAddedPage {
     .hideTitleBar(true)
   }
 
-  private get groupedEntries(): Map<TimeGroup, RecentEntry[]> {
+  private groupedEntries(): Map<TimeGroup, RecentEntry[]> {
     return groupEntries(this.entries, Date.now());
   }
 }

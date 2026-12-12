@@ -169,7 +169,10 @@ export class ThumbnailService {
       }
       fs.mkdirSync(this.dir(), true);
       const path = job.path;
-      const tmp = `${path}.tmp`;
+      // Unique temp name per job: a fixed `${path}.tmp` can survive a crash and
+      // then make every later write fail with "File exists". The suffix keeps
+      // the ".tmp" ending so cleanup/cacheSize still treat it as scratch.
+      const tmp = `${path}.${Date.now()}.${Math.floor(Math.random() * 1000000)}.tmp`;
       // Write to a temp file and rename so a crash mid-write cannot leave a
       // truncated JPEG under the final cache key.
       const fd = fs.openSync(tmp, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC).fd;

@@ -5,6 +5,10 @@
   "main": "",
   "author": "",
   "license": "",
-  "dependencies": {}
+  "dependencies": {
+    "@isaced/libsmb2-ohos": "file:libs/libsmb2-ohos.har",
+    "@ohos/libsmbclient": "^1.0.0"
+  },
+  "devDependencies": {},
+  "dynamicDependencies": {}
 }
-

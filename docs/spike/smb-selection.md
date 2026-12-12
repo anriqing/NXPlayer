@@ -1,13 +1,16 @@
 # SMB 选型验证记录（M0）
 
-> 状态：**设计已定为混合方案（HybridSmbAdapter），真机吞吐实测待执行**。
-> 本仓库未配置签名，无法安装到真机，Task 4 Step 5 的 NAS 实测推迟到 controller
-> 在真机上执行。`SmbClientFactory.create()` 返回 `HybridSmbAdapter`（libsmb2 取
-> 元数据 + libsmbclient 随机读），这是设计结论；吞吐/稳定性门槛需真机实测后填表。
+> 状态：**M0 读路径真机实测通过（gates 1–4 PASS，吞吐达标）；30 分钟稳定性（gate 5）
+> 待 soak 实测**。`SmbClientFactory.create()` 返回 `HybridSmbAdapter`（libsmb2 取元数据
+> + libsmbclient 随机读）。真机首测曾出现 read 超时，根因是 TaskPool worker 线程的
+> libsmbclient 模块实例未被设置 cache dir；已修复（见第 5 节）。
 
 日期：2026-12-12
 基线提交：6631902
-修复提交：fix: use hybrid SMB metadata and off-thread random reads
+修复提交：
+- `fix: use hybrid SMB metadata and off-thread random reads`（混合设计）
+- `fix: pass SMB cache dir into read worker and log read steps`（worker cacheDir 修复）
+- `test: record M0 measurements and add SMB soak mode`（实测记录 + soak）
 
 ## 1. 候选与版本
 
@@ -145,13 +148,22 @@ URI 形式：`smb://host/share/path`（认证由 `connect()` 设置，不写入 
 | `list(path)` | 委托 libsmb2 → `SmbEntry{ size, mtime }` |
 | `stat(path)` | 委托 libsmb2 |
 | `open(path)` | 先用 libsmb2 `stat` 校验存在（并记录 size），存 `token -> { path }`，返回整数 token；**不跨调用保留原生句柄** |
-| `read(handle, offset, length)` | 校验 offset≥0、0<length≤8 MiB；按 token 解析路径；`runSmbExclusive(() => taskpool.execute(new TaskPool.Task(readRangeTask, uri, offset, length)))` |
+| `read(handle, offset, length)` | 校验 offset≥0、0<length≤8 MiB；按 token 解析路径；`runSmbExclusive(() => taskpool.execute(new TaskPool.Task(readRangeTask, workerSmbCacheDir, uri, offset, length)))` |
 | `close(handle)` | 移除 token，无原生调用 |
 | `disconnect()` | 断开两个客户端 |
 
-`readRangeTask` 是顶层 `@Concurrent` 函数：`new SmbClient()` → `attachToNativeContext()`
-→ `openFile(uri,'r')` → `seek(offset)` → 循环按 ≤4 MiB 读入同一个 ArrayBuffer →
-`finally` 中 `close()` → 返回 ArrayBuffer（满 `length`，EOF 则更短）。
+`readRangeTask` 是顶层 `@Concurrent` 函数：若 `cacheDir !== ''` 先 `setSmbCacheDir(cacheDir)`
+→ `new SmbClient()` → `attachToNativeContext()` → `openFile(uri,'r')` → `seek(offset)`
+→ 循环按 ≤4 MiB 读入同一个 ArrayBuffer → `finally` 中 `close()` → 返回 ArrayBuffer
+（满 `length`，EOF 则更短）。
+
+**Worker cache dir（关键修复）**：每个 TaskPool worker 线程拥有独立的 libsmbclient
+模块实例，其模块级 cache dir 默认为空。若 worker 内不设置 cache dir，`attachToNativeContext()`
+之后原生上下文的 smb.conf/认证初始化会与主线程不一致，导致 read 超时
+（真机首测：`SmbError: [read] read failed: Operation timed out`，约 11.5s）。
+修复：`HybridSmbAdapter` 维护 `workerSmbCacheDir`，经 `setHybridSmbCacheDir(dir)` 由
+`AppContext.init` 与测试注入；`read()` 将该值作为 TaskPool 任务首参传入，worker 内
+`setSmbCacheDir(cacheDir)` 后再 attach。
 
 **读上限**：单次 `read()` ≤ **8 MiB**（`HybridSmbAdapter.MAX_READ_BYTES`），限制跨线程
 拷贝的 ArrayBuffer 与 worker 暂存内存；更大范围由多次 `read()` 组合。
@@ -182,22 +194,55 @@ TaskPool 返回类型：本 SDK（API 26）下 `@Concurrent` 任务可直接返�
    所有计时均围绕真实网络 I/O（list / read），不再对内存切片计时。
 4. 采集：`hdc shell hilog | grep SmbSpike`。
 
-| 候选 | SMB2/3 协商 | 列目录 | mtime | 随机读 | 吞吐 ≥15 MB/s | 30 分钟稳定 |
-|---|---|---|---|---|---|---|
-| HybridSmbAdapter（libsmb2 元数据 + libsmbclient 读） | 待实测 | 待实测 | 待实测 | 待实测（建议测头读与 50% 偏移） | 待实测 | 待实测 |
+### 5.1 真机结果（2026-12-12，HybridSmbAdapter）
+
+测试条件：同一局域网 NAS，share `anriqing_存储空间1`，root `tmp`，目标文件
+`SSIS-448.mp4`（8,162,898,596 B ≈ 8.16 GB）。凭据仅由 `aa test -s` 注入，不落盘、不写日志。
+
+| 项目 | 结果 |
+|---|---|
+| connect | 59 ms |
+| list | 4 条，65 ms |
+| stat / open | 成功（size 8,162,898,596 B） |
+| read 256KB@0（冷） | 195 ms，1.28 MiB/s |
+| read 1MB@0 | 107 ms，9.35 MiB/s |
+| read 8MB@0 | 337 ms，**23.74 MiB/s** |
+| read 8MB@50%（offset 4,081,449,298） | 283 ms，**28.27 MiB/s** |
+
+结论：元数据 + open + 随机读均正常；8 MiB 大块随机读吞吐 23–28 MiB/s，**满足吞吐 ≥15 MB/s**。
+256 KB 冷读偏低属小请求 + 冷启动开销，不代表流式吞吐（read-ahead 使用大块）。
+
+### 5.2 Soak（30 分钟稳定性，gate 5）
+
+`SmbSpike.test.ets` 增加可选 soak 模式：`-s soak <秒>`（默认 0 关闭）。开启后，在常规测量
+之后复用同一 adapter 会话与句柄，按 `offset = (i * 8MiB) % (size - len)` 持续读 8 MiB，
+直到累计时长 ≥ soak 秒；每 ≥30s 记录 `soak iter=<n> elapsed=<s>s`，任一读错误即失败。
+因为全程复用同一连接，可直接验证 30 分钟会话稳定性。
+
+```bash
+# 30 分钟 soak；aa test 需放大整体超时（毫秒）以覆盖 soak 时长
+hdc shell aa test -b com.nxplayer.app -m entry_test \
+  -s unittest OpenHarmonyTestRunner -s class SmbSpike -s timeout 1900000 \
+  -s host <NAS_HOST_OR_IP> -s share <SHARE_NAME> -s root <ROOT> \
+  -s user <USER> -s password <PASSWORD> -s soak 1800
+```
+
+Soak 结果：**待执行**（需真机 30 分钟运行）。
 
 ## 6. M0 判定（pass/fail gates）与许可
 
-SPEC 3.3 的五项门槛（全部满足才算 M0 通过）：
+SPEC 3.3 的五项门槛（Random read 一项内含吞吐 ≥15 MB/s 要求）：
 
-1. **SMB2/3 协商**：与 NAS 正常协商并可连接。
-2. **列目录**：`list()` 返回条目。
-3. **mtime**：`stat()/list()` 返回合理 mtime（毫秒）。
-4. **随机读**：可对指定 offset/length 读取（头读 + 50% 偏移均成功，返回字节正确）。
-5. **吞吐 ≥ 15 MB/s**：头读与随机读实测 MiB/s 均达标。
-6. **30 分钟稳定**：连续播放/读取 30 分钟无断连或错误。
+| # | 门槛 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | SMB2/3 协商 | **PASS** | connect 59ms，stat/open 成功 |
+| 2 | 列目录 | **PASS** | list 4 条 / 65ms |
+| 3 | mtime | **PASS** | libsmb2 list/stat 返回毫秒 mtime |
+| 4 | 随机读（含吞吐 ≥15 MB/s） | **PASS** | 8MB@0 23.74 MiB/s；8MB@50% 28.27 MiB/s |
+| 5 | 30 分钟稳定 | **PENDING（soak）** | 待 `-s soak 1800` 真机执行 |
 
-若上述门槛不满足，应停止 M1 之后的实施并向用户报告，等待是否改走自编 libsmb2 的决定。
+Gates 1–4 已 PASS，吞吐达标。仅 **gate 5（30 分钟稳定）待 soak**；若 soak 失败，应停止
+M1 之后的实施并向用户报告，等待是否改走自编 libsmb2 的决定。
 
 **许可说明**：
 - `@isaced/libsmb2-ohos`：LGPL-2.1-or-later（动态链接/独立 .so，注意 LGPL 合规：随附许可与可替换性）。
@@ -209,5 +254,8 @@ SPEC 3.3 的五项门槛（全部满足才算 M0 通过）：
 
 设计结论：采用 **HybridSmbAdapter**（libsmb2 元数据 + libsmbclient 离线程随机读），
 规避了两个候选单独使用的致命缺陷（libsmb2 无随机读；libsmbclient 无 size/mtime 且
-文件 I/O 仅同步）。真机吞吐与 30 分钟稳定仍待 controller 执行并填表；在门槛确认前，
-M1 之后的实施按规则暂缓。
+文件 I/O 仅同步）。
+
+真机实测：gates 1–4 PASS（含吞吐 23–28 MiB/s ≥ 15 MB/s），worker cacheDir 修复后
+随机读稳定可用。**剩余 gate 5（30 分钟稳定）待 soak 实测**；soak 通过后 M0 即整体 PASS，
+在此之前 M1 之后的实施按规则暂缓。

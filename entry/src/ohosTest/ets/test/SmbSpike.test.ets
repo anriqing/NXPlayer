@@ -23,6 +23,8 @@ const ONE_MIB: number = 1024 * 1024;
 const EIGHT_MIB: number = 8 * 1024 * 1024;
 // Wait before retrying a read that timed out (once).
 const RETRY_DELAY_MS: number = 2000;
+// Soak mode logs a progress line at most once per interval.
+const SOAK_LOG_INTERVAL_MS: number = 30000;
 // BFS traversal stops descending once a directory reaches this depth (root = 0).
 const MAX_DEPTH: number = 3;
 // Video container extensions preferred when choosing a file to read.
@@ -150,6 +152,38 @@ async function measureRead(client: SmbClient, handle: number, offset: number,
   }
 }
 
+// Soak: reuse the already-open adapter/handle and keep issuing 8 MiB reads at
+// deterministic pseudo-random offsets (offset = (i * 8MiB) % (size - len)) until
+// soakSeconds elapse. The connection is never re-established, so this exercises
+// session stability. Any read error propagates and fails the test. Progress is
+// logged at most once per SOAK_LOG_INTERVAL_MS.
+async function runSoak(client: SmbClient, handle: number, size: number,
+  soakSeconds: number): Promise<void> {
+  const len = Math.min(EIGHT_MIB, size);
+  const span = Math.max(1, size - len);
+  const started = Date.now();
+  const deadline = started + soakSeconds * 1000;
+  let nextLog = started + SOAK_LOG_INTERVAL_MS;
+  let iter = 0;
+  log(`soak start seconds=${soakSeconds} readLen=${len} span=${span}`);
+
+  while (Date.now() < deadline) {
+    const offset = (iter * EIGHT_MIB) % span;
+    const data = await client.read(handle, offset, len);
+    if (data.byteLength <= 0) {
+      throw new Error(`soak read returned no bytes at offset=${offset}`);
+    }
+    iter++;
+    const now = Date.now();
+    if (now >= nextLog) {
+      log(`soak iter=${iter} elapsed=${((now - started) / 1000).toFixed(1)}s`);
+      nextLog = now + SOAK_LOG_INTERVAL_MS;
+    }
+  }
+
+  log(`soak done iter=${iter} elapsed=${((Date.now() - started) / 1000).toFixed(1)}s`);
+}
+
 async function runSpike(): Promise<void> {
   const args = abilityDelegatorRegistry.getArguments();
   const params: Record<string, string> = args.parameters;
@@ -162,6 +196,7 @@ async function runSpike(): Promise<void> {
   logParam(params, 'port');
   logParam(params, 'root');
   logParam(params, 'user');
+  logParam(params, 'soak');
   logPasswordPresence(params);
 
   const host = param(params, 'host');
@@ -181,6 +216,10 @@ async function runSpike(): Promise<void> {
   const portText = param(params, 'port');
   const parsedPort = Number.parseInt(portText === '' ? '445' : portText, 10);
   const port = Number.isNaN(parsedPort) ? 445 : parsedPort;
+  // Optional soak duration in seconds (`-s soak <n>`); 0 disables soak mode.
+  const soakText = param(params, 'soak');
+  const parsedSoak = Number.parseInt(soakText === '' ? '0' : soakText, 10);
+  const soakSeconds = Number.isNaN(parsedSoak) || parsedSoak < 0 ? 0 : parsedSoak;
 
   const credential: SmbCredential = { user: user, password: password, domain: '' };
   const source: Source = {
@@ -255,6 +294,15 @@ async function runSpike(): Promise<void> {
 
     if (size <= 0) {
       log('file is empty, reads skipped');
+    }
+
+    // Optional soak: keep reading through the same session until soakSeconds.
+    if (soakSeconds > 0) {
+      if (size <= 0) {
+        log('soak skipped: empty file');
+      } else {
+        await runSoak(adapter, handle, size, soakSeconds);
+      }
     }
   } catch (e) {
     log(`error ${(e as Error).message}`);

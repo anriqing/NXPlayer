@@ -1,25 +1,34 @@
-import { router } from '@kit.ArkUI';
-import { NavigationRoutes } from '../common/NavigationRoutes';
+import { SourcesPage } from './SourcesPage';
+import { BrowsePage } from './BrowsePage';
+import { RecentAddedPage } from './RecentAddedPage';
+import { PlayerPage } from './PlayerPage';
+import { SettingsPage } from './SettingsPage';
+import { Routes, BrowseParams, PlayerParams } from '../common/NavigationRoutes';
 
 @Entry
 @Component
 struct Index {
-  @State message: string = 'Hello World';
+  @Provide('pathStack') pathStack: NavPathStack = new NavPathStack();
+
+  @Builder
+  pageMap(name: string, param: Object) {
+    if (name === Routes.BROWSE) {
+      BrowsePage({ params: param as BrowseParams })
+    } else if (name === Routes.RECENT) {
+      RecentAddedPage()
+    } else if (name === Routes.PLAYER) {
+      PlayerPage({ params: param as PlayerParams })
+    } else if (name === Routes.SETTINGS) {
+      SettingsPage({ sourceId: param as string })
+    }
+  }
 
   build() {
-    Column({ space: 12 }) {
-      Text(this.message)
-        .id('HelloWorld')
-        .fontSize($r('app.float.page_text_font_size'))
-        .fontWeight(FontWeight.Bold)
-      // Temporary entry for SMB candidate measurement (M0); removed after selection.
-      Button('Open SMB spike')
-        .onClick(() => {
-          router.pushUrl({ url: NavigationRoutes.DEBUG_SMB });
-        })
+    Navigation(this.pathStack) {
+      SourcesPage()
     }
-    .height('100%')
-    .width('100%')
-    .justifyContent(FlexAlign.Center)
+    .navDestination(this.pageMap)
+    .hideTitleBar(true)
+    .mode(NavigationMode.Stack)
   }
 }

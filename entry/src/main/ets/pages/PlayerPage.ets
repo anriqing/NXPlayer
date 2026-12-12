@@ -1,20 +1,26 @@
 import { media } from '@kit.MediaKit';
 import { window } from '@kit.ArkUI';
 import { AppContext } from '../common/AppContext';
-import { PlayerParams } from '../common/NavigationRoutes';
+import { PlayerParams, Routes } from '../common/NavigationRoutes';
 import { PlayerEngine, PlayerCallbacks } from '../service/play/PlayerEngine';
+import { PlayerWindowService } from '../service/play/PlayerWindowService';
 import { VolumeController } from '../service/play/VolumeController';
 import { MediaSource, PlaybackTarget } from '../service/media/MediaSource';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { SmbClientFactory } from '../service/smb/SmbClientFactory';
 import { SmbCredential } from '../service/smb/SmbClient';
 import { PlayerControls } from '../components/PlayerControls';
+import { PlayerOsd } from '../components/PlayerOsd';
+import { SpeedDialog } from '../components/SpeedDialog';
+import { MediaInfoSheet } from '../components/MediaInfoSheet';
 import { ProgressStore, shouldResume } from '../service/play/ProgressStore';
 import { QueueItem } from '../service/play/PlaybackQueue';
 import { PreviewSession } from '../service/thumb/PreviewStripService';
 import { MediaItem } from '../model/Types';
 import { Limits } from '../common/Constants';
 import { TimeFormat } from '../utils/TimeFormat';
+import { PlayerOrientation } from '../service/library/AppSettings';
+import { pasteboard } from '@kit.BasicServicesKit';
 
 interface ClickEventWithPropagation extends ClickEvent {
   stopPropagation?: () => void;
@@ -44,6 +50,21 @@ export struct PlayerPage {
   @State previewUris: string[] = [];
   @State previewIntervalMs: number = 0;
   @State previewCount: number = 0;
+  @State osdMode: string = 'none';
+  @State osdText: string = '';
+  @State osdPercent: number = -1;
+  @State buffering: boolean = false;
+  @State orientationMode: PlayerOrientation = 'auto';
+  @State videoWidth: number = 0;
+  @State videoHeight: number = 0;
+  @State remainingMode: boolean = false;
+  @State showSpeedDialog: boolean = false;
+  @State hasPrev: boolean = false;
+  @State hasNext: boolean = false;
+  @State infoVisible: boolean = false;
+  @State infoContainer: string = '';
+  @State infoVideoCodec: string = '';
+  @State infoAudioCodec: string = '';
   @StorageProp('windowWidthVp') windowWidth: number = 360;
   private engine: PlayerEngine = new PlayerEngine();
   private volume: VolumeController = new VolumeController((v: number) => this.engine.setVolume(v));
@@ -100,10 +121,27 @@ export struct PlayerPage {
   private restartPending: boolean = false;
   private lastDiskSaveAt: number = 0;
   private xController: XComponentController = new XComponentController();
+  private windowService: PlayerWindowService = new PlayerWindowService();
+  private osdTimer: number = -1;
 
   async aboutToAppear(): Promise<void> {
     this.title = this.params.path;
+    this.orientationMode = AppContext.settings.getPlayerOrientation();
+    this.syncQueueFlags();
+    const ctx = AppContext.ctx;
+    if (ctx !== undefined) {
+      this.windowService.attach(ctx).then(() => {
+        this.windowService.applyOrientation(this.orientationMode);
+      }).catch((err: Error) => {
+        console.warn(`初始化全屏失败: ${err.message}`);
+      });
+    }
     await this.startPlayback();
+  }
+
+  private syncQueueFlags(): void {
+    this.hasPrev = AppContext.queue.hasPrevious();
+    this.hasNext = AppContext.queue.hasNext();
   }
 
   // (Re)builds the whole playback pipeline: resolve source, open the stream and
@@ -160,6 +198,7 @@ export struct PlayerPage {
         onState: (state: string) => {
           if (state === 'prepared') {
             this.durationMs = this.engine.duration();
+            this.buffering = true;
             if (this.autoPlayScheduled) {
               return;
             }
@@ -172,26 +211,33 @@ export struct PlayerPage {
           } else if (state === 'playing') {
             this.playing = true;
             this.playbackStarted = true;
+            this.buffering = false;
             AppContext.thumb.setPlayerPlaying(true);
             AppContext.preview.setPlayerPlaying(true);
+            AppContext.scan.setPlaybackActive(true);
             this.scheduleControlsHide();
           } else if (state === 'error') {
             // AVPlayer entered its fatal error state: playback cannot continue,
             // so surface the overlay even if the error callback has not filled
             // in text yet.
             this.playing = false;
+            this.buffering = false;
             AppContext.thumb.setPlayerPlaying(false);
             AppContext.preview.setPlayerPlaying(false);
+            AppContext.scan.setPlaybackActive(false);
             this.clearControlsTimer();
             if (this.error === '') {
               this.error = this.playbackStarted ? '播放中断：网络或文件不可用' : '无法播放';
             }
           } else if (state === 'paused' || state === 'completed' || state === 'released') {
             this.playing = false;
+            this.buffering = false;
             AppContext.thumb.setPlayerPlaying(false);
             AppContext.preview.setPlayerPlaying(false);
+            AppContext.scan.setPlaybackActive(false);
             this.clearControlsTimer();
-            if (state === 'completed' && !this.disposed && AppContext.queue.hasNext()) {
+            if (state === 'completed' && !this.disposed && AppContext.queue.hasNext() &&
+              AppContext.settings.getAutoPlayNext()) {
               this.advanceNext().catch((err: Error) => {
                 this.getUIContext().getPromptAction().showToast({ message: '无法播放下一项' });
                 console.warn(`自动连播失败: ${err.message}`);
@@ -223,6 +269,13 @@ export struct PlayerPage {
           if (!this.playbackStarted) {
             this.refineError();
           }
+        },
+        onBuffering: (value: boolean) => {
+          this.buffering = value;
+        },
+        onVideoSize: (width: number, height: number) => {
+          this.videoWidth = width;
+          this.videoHeight = height;
         }
       };
       await this.engine.prepare(target, callbacks);
@@ -458,6 +511,7 @@ export struct PlayerPage {
     await this.teardownPlayback();
     this.params = { sourceId: item.sourceId, path: item.path };
     this.title = item.path;
+    this.syncQueueFlags();
     await this.startPlayback();
   }
 
@@ -510,6 +564,9 @@ export struct PlayerPage {
   aboutToDisappear(): void {
     // Playback is over for this page; let queued thumbnail jobs run unimpeded.
     this.cancelPreview();
+    this.windowService.restore();
+    this.clearOsdTimer();
+    AppContext.scan.setPlaybackActive(false);
     AppContext.thumb.setPlayerPlaying(false);
     AppContext.preview.setPlayerPlaying(false);
     // Stop holding the screen on; runs while `disposed` is still false so the
@@ -519,6 +576,7 @@ export struct PlayerPage {
     // `disposed` is set no further progress is written. Forced so the final
     // position always reaches disk regardless of the throttle window.
     this.saveProgress(true);
+    AppStorage.setOrCreate('historyRefreshToken', Date.now());
     this.disposed = true;
     if (this.timer >= 0) {
       clearInterval(this.timer);
@@ -551,7 +609,7 @@ export struct PlayerPage {
       if (this.showControls && this.playing && !this.locked) {
         this.showControls = false;
       }
-    }, 3000);
+    }, AppContext.settings.getAutoHideControlsMs());
   }
 
   private clearControlsTimer(): void {
@@ -649,6 +707,7 @@ export struct PlayerPage {
       this.engine.setSpeed(2).catch((err: Error) => {
         console.warn(`设置倍速失败: ${err.message}`);
       });
+      this.showOsd('speed', '2.0× 松开恢复', -1, 60000);
     }, 500);
   }
 
@@ -677,11 +736,16 @@ export struct PlayerPage {
     }
     if (this.touchMode === 'seek') {
       this.positionMs = Math.max(0, Math.min(this.durationMs, this.seekBaseMs + dx * 200));
+      const deltaSeconds = Math.round((this.positionMs - this.seekBaseMs) / 1000);
+      const sign = deltaSeconds >= 0 ? '+' : '';
+      this.showOsd('seek',
+        `${TimeFormat.duration(this.positionMs)}  ${sign}${deltaSeconds}s`, -1, 900);
     } else if (point.x < this.windowWidth / 2) {
       if (Math.abs(dyStep) >= 1) {
         this.adjustBrightness(-dyStep / 500).catch((err: Error) => {
           console.warn(`调节亮度失败: ${err.message}`);
         });
+        this.showOsd('brightness', '', this.brightnessLevel * 100, 900);
       }
     } else {
       // Accumulate vertical travel so slow drags still step the volume; one
@@ -696,6 +760,7 @@ export struct PlayerPage {
           this.volumeAccum += 8;
         }
       }
+      this.showOsd('volume', '', this.volume.current() * 100, 900);
     }
     this.touchPrevX = point.x;
     this.touchPrevY = point.y;
@@ -707,6 +772,7 @@ export struct PlayerPage {
       this.engine.setSpeed(this.speed).catch((err: Error) => {
         console.warn(`恢复倍速失败: ${err.message}`);
       });
+      this.showOsd('speed', `${this.speed}×`, -1, 600);
       this.resetTouchState();
       this.longPressTriggered = false;
       return;
@@ -728,10 +794,13 @@ export struct PlayerPage {
       Math.abs(point.y - this.lastTapY) <= 100) {
       this.clearTapTimer();
       this.lastTapMs = 0;
+      const step = AppContext.settings.getDoubleTapSeekMs();
       if (point.x < this.windowWidth / 2) {
-        this.jump(-10000);
+        this.jump(-step);
+        this.showOsd('seek', `« ${Math.round(step / 1000)}s`, -1, 600);
       } else {
-        this.jump(10000);
+        this.jump(step);
+        this.showOsd('seek', `${Math.round(step / 1000)}s »`, -1, 600);
       }
       return;
     }
@@ -883,6 +952,15 @@ export struct PlayerPage {
       }
     }
     if (!this.disposed) {
+      const remembered = AppContext.settings.getRememberSpeed()
+        ? AppContext.playbackPrefs.get(this.params.sourceId, this.params.path)
+        : undefined;
+      this.speed = remembered === undefined ? AppContext.settings.getDefaultSpeed() : remembered;
+      if (Math.abs(this.speed - 1) > 0.001) {
+        this.engine.setSpeed(this.speed).catch((err: Error) => {
+          console.warn(`恢复倍速失败: ${err.message}`);
+        });
+      }
       this.engine.play();
     }
   }
@@ -1016,6 +1094,188 @@ export struct PlayerPage {
     });
   }
 
+  private clearOsdTimer(): void {
+    if (this.osdTimer >= 0) {
+      clearTimeout(this.osdTimer);
+      this.osdTimer = -1;
+    }
+  }
+
+  private showOsd(mode: string, text: string, percent: number, holdMs: number = 700): void {
+    this.osdMode = mode;
+    this.osdText = text;
+    this.osdPercent = percent;
+    this.clearOsdTimer();
+    this.osdTimer = setTimeout(() => {
+      this.osdTimer = -1;
+      this.osdMode = 'none';
+    }, holdMs);
+  }
+
+  private orientationLabelText(): string {
+    if (this.orientationMode === 'landscape') {
+      return '横屏';
+    }
+    return this.orientationMode === 'portrait' ? '竖屏' : '自动';
+  }
+
+  private cycleOrientation(): void {
+    const modes: PlayerOrientation[] = ['auto', 'landscape', 'portrait'];
+    const index = modes.indexOf(this.orientationMode);
+    const next = modes[(index + 1) % modes.length];
+    this.orientationMode = next;
+    AppContext.settings.setPlayerOrientation(next);
+    AppContext.settings.save();
+    this.windowService.applyOrientation(next).catch((err: Error) => {
+      console.warn(`切换方向失败: ${err.message}`);
+    });
+    this.showOsd('orientation', `方向：${this.orientationLabelText()}`, -1, 900);
+  }
+
+  private applySpeed(speed: number, remember: boolean): void {
+    this.speed = speed;
+    this.engine.setSpeed(speed).catch((err: Error) => {
+      console.warn(`设置倍速失败: ${err.message}`);
+    });
+    if (remember) {
+      AppContext.playbackPrefs.put(this.params.sourceId, this.params.path, speed);
+      AppContext.playbackPrefs.save();
+    }
+  }
+
+  private currentItem(): MediaItem {
+    return {
+      sourceId: this.params.sourceId,
+      path: this.params.path,
+      name: this.basename(this.params.path),
+      size: this.fileSize,
+      isDir: false,
+      playable: true
+    };
+  }
+
+  private isFavorite(): boolean {
+    return AppContext.favorites.has(this.params.sourceId, this.params.path);
+  }
+
+  private toggleFavorite(): void {
+    const item = this.currentItem();
+    const favorite = AppContext.favorites.toggle({
+      sourceId: item.sourceId,
+      path: item.path,
+      name: item.name,
+      size: item.size,
+      addedAt: Date.now()
+    });
+    AppContext.favorites.save();
+    AppStorage.setOrCreate('favoritesRefreshToken', Date.now());
+    this.getUIContext().getPromptAction().showToast({
+      message: favorite ? '已加入收藏' : '已取消收藏'
+    });
+  }
+
+  private async openInfo(): Promise<void> {
+    const item = this.currentItem();
+    const meta = AppContext.meta.get(item.sourceId, item.path, item.size);
+    this.infoContainer = '';
+    this.infoVideoCodec = '';
+    this.infoAudioCodec = '';
+    this.infoVisible = true;
+    if (this.source === undefined) {
+      return;
+    }
+    try {
+      const decision = await AppContext.compat.check(this.source, item);
+      const probe = decision.probe;
+      if (probe !== undefined) {
+        this.infoContainer = probe.container;
+        this.infoVideoCodec = probe.videoCodecs.join(' / ');
+        this.infoAudioCodec = probe.audioCodecs.join(' / ');
+      }
+      if (this.videoWidth === 0 && meta !== undefined && meta.width !== undefined) {
+        this.videoWidth = meta.width;
+      }
+      if (this.videoHeight === 0 && meta !== undefined && meta.height !== undefined) {
+        this.videoHeight = meta.height;
+      }
+    } catch (e) {
+      console.warn(`读取视频信息失败: ${(e as Error).message}`);
+    }
+  }
+
+  private async playPrevious(): Promise<void> {
+    if (this.advancing) {
+      return;
+    }
+    if (!AppContext.queue.hasPrevious()) {
+      this.getUIContext().getPromptAction().showToast({ message: '已经是第一项' });
+      return;
+    }
+    const previous = AppContext.queue.previous();
+    if (previous !== undefined) {
+      await this.switchTo(previous);
+    }
+  }
+
+  private seekBy(deltaMs: number): void {
+    this.touchControls();
+    this.jump(deltaMs);
+    const seconds = Math.round(deltaMs / 1000);
+    this.showOsd('seek', seconds >= 0 ? `+${seconds}s` : `${seconds}s`, -1, 700);
+  }
+
+  private openGlobalSettings(): void {
+    this.pathStack.pushPath({ name: Routes.SETTINGS_GENERAL });
+  }
+
+  private moveQueueItem(index: number, delta: number): void {
+    const target = index + delta;
+    if (target < 0 || target >= this.queueItems.length) {
+      return;
+    }
+    AppContext.queue.move(index, target);
+    this.queueItems = AppContext.queue.list();
+    this.syncQueueFlags();
+  }
+
+  private async clearQueue(): Promise<void> {
+    const result = await this.getUIContext().getPromptAction().showDialog({
+      title: '清空播放队列',
+      message: '当前播放不受影响，队列中的其余条目将被移除。',
+      buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: '#CC3333' }]
+    });
+    if (result.index !== 1) {
+      return;
+    }
+    AppContext.queue.clear();
+    this.queueItems = [];
+    this.queueVisible = false;
+    this.syncQueueFlags();
+  }
+
+  private copyCurrentPath(): void {
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.params.path);
+    pasteboard.getSystemPasteboard().setData(data).then(() => {
+      this.getUIContext().getPromptAction().showToast({ message: '路径已复制' });
+    }).catch((err: Error) => {
+      this.getUIContext().getPromptAction().showToast({ message: '复制失败' });
+    });
+  }
+
+  private sourceLabel(): string {
+    const source = AppContext.sourceStore.get(this.params.sourceId);
+    return source === undefined ? '' : source.label;
+  }
+
+  private bitrateText(): string {
+    const duration = this.engine.duration();
+    if (duration <= 0 || this.fileSize <= 0) {
+      return '';
+    }
+    const bps = this.fileSize * 8 / (duration / 1000);
+    return `${(bps / 1000000).toFixed(1)} Mbps`;
+  }
+
   build() {
     NavDestination() {
       Stack() {
@@ -1047,6 +1307,13 @@ export struct PlayerPage {
             playing: this.playing,
             locked: this.locked,
             currentSpeed: this.speed,
+            seekStepMs: AppContext.settings.getSeekStepMs(),
+            remainingMode: this.remainingMode,
+            buffering: this.buffering,
+            orientationLabel: this.orientationLabelText(),
+            hasPrev: this.hasPrev,
+            hasNext: this.hasNext,
+            speedOptions: [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4],
             previewUris: this.previewUris,
             previewIntervalMs: this.previewIntervalMs,
             previewCount: this.previewCount,
@@ -1073,20 +1340,40 @@ export struct PlayerPage {
               this.touchControls();
               this.isDragging = dragging;
             },
-            onJump: (deltaMs: number) => {
-              this.touchControls();
-              this.jump(deltaMs);
+            onSeekBy: (deltaMs: number) => {
+              this.seekBy(deltaMs);
             },
             onSpeed: (speed: number) => {
               this.touchControls();
-              this.speed = speed;
-              this.engine.setSpeed(speed).catch((err: Error) => {
-                console.warn(`设置倍速失败: ${err.message}`);
-              });
+              this.applySpeed(speed, AppContext.settings.getRememberSpeed());
+            },
+            onCustomSpeed: () => {
+              this.touchControls();
+              this.showSpeedDialog = true;
             },
             onScale: () => {
               this.touchControls();
               this.cycleScale();
+            },
+            onOrientation: () => {
+              this.touchControls();
+              this.cycleOrientation();
+            },
+            onToggleTimeMode: () => {
+              this.remainingMode = !this.remainingMode;
+              this.touchControls();
+            },
+            onPrev: () => {
+              this.touchControls();
+              this.playPrevious().catch((err: Error) => {
+                console.warn(`上一集失败: ${err.message}`);
+              });
+            },
+            onNext: () => {
+              this.touchControls();
+              this.playNext().catch((err: Error) => {
+                console.warn(`下一集失败: ${err.message}`);
+              });
             },
             onLock: () => {
               this.locked = !this.locked;
@@ -1114,6 +1401,20 @@ export struct PlayerPage {
         }
         if (this.showMore) {
           Column({ space: 12 }) {
+            Button('视频信息').width('100%').onClick(() => {
+              this.showMore = false;
+              this.openInfo().catch((err: Error) => {
+                console.warn(`打开信息失败: ${err.message}`);
+              });
+            })
+            Button(this.isFavorite() ? '取消收藏' : '加入收藏').width('100%').onClick(() => {
+              this.showMore = false;
+              this.toggleFavorite();
+            })
+            Button('全局设置').width('100%').onClick(() => {
+              this.showMore = false;
+              this.openGlobalSettings();
+            })
             Button('用当前画面作封面').width('100%').onClick(() => {
               this.showMore = false;
               this.setCoverFromCurrent().catch((err: Error) => {
@@ -1147,16 +1448,22 @@ export struct PlayerPage {
             }
             Button('关闭').width('100%').onClick(() => this.showMore = false)
           }
-          .width(180)
+          .width(220)
           .padding(16)
           .backgroundColor('#CC000000')
           .borderRadius(12)
-          .position({ x: '55%', y: '18%' })
+          .position({ x: '52%', y: '12%' })
         }
         if (this.queueVisible) {
           Column({ space: 8 }) {
             Row({ space: 8 }) {
               Text('播放队列').fontSize(16).fontColor(Color.White).layoutWeight(1)
+              Button('清空').fontSize(11).height(24).backgroundColor('#33FFFFFF')
+                .onClick(() => {
+                  this.clearQueue().catch((err: Error) => {
+                    console.warn(`清空队列失败: ${err.message}`);
+                  });
+                })
               Button('关闭').onClick(() => this.queueVisible = false)
             }.width('100%')
             List({ space: 6 }) {
@@ -1168,6 +1475,26 @@ export struct PlayerPage {
                     if (index === AppContext.queue.currentIndex()) {
                       Text('播放中').fontSize(10).fontColor('#2a7')
                     }
+                    Button('↑').fontSize(10).height(22).backgroundColor('#33FFFFFF')
+                      .enabled(index > 0)
+                      .hitTestBehavior(HitTestMode.Block)
+                      .onClick((event: ClickEvent) => {
+                        const ev = event as ClickEventWithPropagation;
+                        if (ev.stopPropagation !== undefined) {
+                          ev.stopPropagation();
+                        }
+                        this.moveQueueItem(index, -1);
+                      })
+                    Button('↓').fontSize(10).height(22).backgroundColor('#33FFFFFF')
+                      .enabled(index < this.queueItems.length - 1)
+                      .hitTestBehavior(HitTestMode.Block)
+                      .onClick((event: ClickEvent) => {
+                        const ev = event as ClickEventWithPropagation;
+                        if (ev.stopPropagation !== undefined) {
+                          ev.stopPropagation();
+                        }
+                        this.moveQueueItem(index, 1);
+                      })
                     Button('移除')
                       .fontSize(10)
                       .height(22)
@@ -1180,6 +1507,7 @@ export struct PlayerPage {
                         }
                         AppContext.queue.remove(index);
                         this.queueItems = AppContext.queue.list();
+                        this.syncQueueFlags();
                       })
                   }
                   .width('100%')
@@ -1206,6 +1534,68 @@ export struct PlayerPage {
           .backgroundColor('#CC111111')
           .borderRadius(12)
           .position({ x: '10%', y: '20%' })
+        }
+
+        if (this.buffering) {
+          Column() {
+            LoadingProgress().width(40).height(40).color(Color.White)
+          }
+          .width('100%').height('100%')
+          .justifyContent(FlexAlign.Center)
+          .hitTestBehavior(HitTestMode.None)
+        }
+
+        if (this.osdMode !== 'none') {
+          Column() {
+            PlayerOsd({
+              mode: this.osdMode,
+              text: this.osdText,
+              percent: this.osdPercent
+            })
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .hitTestBehavior(HitTestMode.None)
+        }
+
+        if (this.showSpeedDialog) {
+          Stack() {
+            Column()
+              .width('100%').height('100%').backgroundColor('#66000000')
+              .onClick(() => this.showSpeedDialog = false)
+            SpeedDialog({
+              show: $showSpeedDialog,
+              current: this.speed,
+              onPick: (speed: number) => {
+                this.applySpeed(speed, AppContext.settings.getRememberSpeed());
+              },
+              onCancel: () => this.showSpeedDialog = false
+            })
+          }.width('100%').height('100%').alignContent(Alignment.Center)
+        }
+
+        if (this.infoVisible) {
+          Stack() {
+            Column()
+              .width('100%').height('100%').backgroundColor('#66000000')
+              .onClick(() => this.infoVisible = false)
+            MediaInfoSheet({
+              title: this.basename(this.params.path),
+              sourceLabel: this.sourceLabel(),
+              path: this.params.path,
+              fileSize: this.fileSize,
+              durationMs: this.engine.duration(),
+              videoWidth: this.videoWidth,
+              videoHeight: this.videoHeight,
+              container: this.infoContainer,
+              videoCodec: this.infoVideoCodec,
+              audioCodec: this.infoAudioCodec,
+              bitrate: this.bitrateText(),
+              onCopyPath: () => this.copyCurrentPath(),
+              onClose: () => this.infoVisible = false
+            })
+          }.width('100%').height('100%').alignContent(Alignment.Center)
         }
       }.width('100%').height('100%').backgroundColor(Color.Black)
     }

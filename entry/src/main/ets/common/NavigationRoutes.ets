@@ -6,6 +6,8 @@ export enum Routes {
   RECENT = 'recent',
   PLAYER = 'player',
   SETTINGS = 'settings',
+  SETTINGS_GENERAL = 'settingsGeneral',
+  FAVORITES = 'favorites',
   HISTORY = 'history',
   SEARCH = 'search'
 }

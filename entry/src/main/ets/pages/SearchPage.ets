@@ -3,6 +3,7 @@ import { PlayerParams, Routes } from '../common/NavigationRoutes';
 import { SearchHit } from '../utils/SearchMatch';
 import { QueueItem } from '../service/play/PlaybackQueue';
 import { EmptyState } from '../components/EmptyState';
+import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
 
 // Cross-source search over the recent indexes. A source must have completed a
 // scan before its files can be found; the page says so instead of silently
@@ -14,9 +15,24 @@ export struct SearchPage {
   @State hits: SearchHit[] = [];
   @State onlyPlayable: boolean = false;
   @State hint: string = '';
+  @State missingCount: number = 0;
+  @StorageProp('scanRunning') scanning: boolean = false;
+  @StorageProp('scanCount') scanCount: number = 0;
+  @StorageProp('scanLabel') scanLabel: string = '';
+  @StorageProp('scanDoneToken') @Watch('onScanDone') scanDoneToken: number = 0;
+  @StorageProp('isDark') isDark: boolean = false;
   private timer: number = -1;
 
+  private colors(): ThemeColors {
+    return AppTheme.colors(this.isDark);
+  }
+
   aboutToAppear(): void {
+    this.run();
+    AppContext.scan.ensureScanned(false);
+  }
+
+  onScanDone(): void {
     this.run();
   }
 
@@ -42,9 +58,14 @@ export struct SearchPage {
     this.hits = AppContext.search.search(this.query, sources,
       { onlyPlayable: this.onlyPlayable, limit: 200 });
     const missing = AppContext.search.unscanned(sources);
-    this.hint = this.query.trim() !== '' && missing.length > 0
-      ? `有 ${missing.length} 个来源尚未扫描，请先到最近添加完成扫描`
-      : '';
+    this.missingCount = missing.length;
+    if (this.scanning) {
+      this.hint = `正在扫描：${this.scanLabel}（${this.scanCount}）`;
+    } else if (this.query.trim() !== '' && missing.length > 0) {
+      this.hint = `有 ${missing.length} 个来源尚未扫描`;
+    } else {
+      this.hint = '';
+    }
   }
 
   private sourceLabel(sourceId: string): string {
@@ -102,8 +123,19 @@ export struct SearchPage {
         }.width('100%').padding(12)
 
         if (this.hint !== '') {
-          Text(this.hint).fontSize(11).fontColor('#c80')
-            .padding({ left: 16, right: 16, bottom: 8 })
+          Row({ space: 8 }) {
+            Text(this.hint).fontSize(11).fontColor('#c80').layoutWeight(1)
+            if (!this.scanning && this.missingCount > 0) {
+              Button('立即扫描')
+                .fontSize(11)
+                .height(26)
+                .onClick(() => {
+                  AppContext.scan.ensureScanned(true);
+                })
+            }
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 8 })
         }
 
         if (this.query.trim() === '') {
@@ -116,7 +148,7 @@ export struct SearchPage {
               ListItem() {
                 Column({ space: 3 }) {
                   Row({ space: 6 }) {
-                    Text(hit.name).fontSize(15).maxLines(1)
+                    Text(hit.name).fontSize(15).fontColor(this.colors().textPrimary).maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .layoutWeight(1)
                     if (!hit.playable) {
@@ -126,7 +158,7 @@ export struct SearchPage {
                     }
                   }.width('100%')
                   Text(`${this.sourceLabel(hit.sourceId)} · ${hit.path}`)
-                    .fontSize(11).fontColor('#888').maxLines(1)
+                    .fontSize(11).fontColor(this.colors().textSecondary).maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
                 .alignItems(HorizontalAlign.Start)
@@ -138,7 +170,7 @@ export struct SearchPage {
           .layoutWeight(1)
           .padding({ left: 12, right: 12 })
         }
-      }.width('100%').height('100%')
+      }.width('100%').height('100%').backgroundColor(this.colors().background)
     }.hideTitleBar(true)
   }
 }

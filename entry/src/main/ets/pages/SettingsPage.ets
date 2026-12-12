@@ -1,192 +1,260 @@
 import { AppContext } from '../common/AppContext';
-import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
-import { SmbClientFactory } from '../service/smb/SmbClientFactory';
+import { Routes } from '../common/NavigationRoutes';
+import { Source } from '../model/Types';
+import { SmbProbe } from '../service/smb/SmbProbe';
+import { fileShare, picker } from '@kit.CoreFileKit';
+import { common } from '@kit.AbilityKit';
+import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
 
-// Per-source settings, pushed from the sources list (long press). Also shows the
-// global thumbnail cache size and lets the user clear it.
+// Per-source settings, pushed from the sources list (long press or the row's
+// settings action). Connection identity (host/share/root) is immutable because
+// the source id is derived from it; credentials can be updated in place.
 @Component
 export struct SettingsPage {
   @Consume('pathStack') pathStack: NavPathStack;
-  @State cacheSize: number = 0;
   @State version: string = '1.0.0';
+  @State source: Source | undefined = undefined;
   @State label: string = '';
-  // Text mirror of the persisted default cover-frame second, shown in a numeric
-  // input. Kept as a string so the field can be cleared while typing.
-  @State coverSecondsText: string = '10';
-  sourceId: string = '';
+  @State user: string = '';
+  @State password: string = '';
+  @State domain: string = '';
+  @State sourceEnabled: boolean = true;
+  @State testing: boolean = false;
+  @State saving: boolean = false;
   @State deleting: boolean = false;
+  @StorageProp('isDark') isDark: boolean = false;
+  sourceId: string = '';
+
+  private colors(): ThemeColors {
+    return AppTheme.colors(this.isDark);
+  }
 
   async aboutToAppear(): Promise<void> {
-    this.cacheSize = await AppContext.thumb.cacheSize() + await AppContext.preview.cacheSize();
-    this.coverSecondsText = `${AppContext.settings.getCoverFrameSeconds()}`;
     const source = AppContext.sourceStore.get(this.sourceId);
-    if (source !== undefined) {
-      this.label = source.label;
+    this.source = source;
+    if (source === undefined) {
+      return;
+    }
+    this.label = source.label;
+    this.sourceEnabled = source.enabled;
+    const credential = await AppContext.credentials.get(source.id);
+    if (credential !== undefined) {
+      this.user = credential.user;
+      this.domain = credential.domain;
     }
   }
 
-  // Tells the sources list (still mounted under this route) to re-read the
-  // store after a mutation made here.
   private notifySourcesChanged(): void {
     AppStorage.setOrCreate('sourcesRefreshToken', Date.now());
   }
 
-  // Deleting a source must leave nothing behind that could resurface later:
-  // cached clients, the SMB session, stored credentials, the browse cache, the
-  // recent index JSON and the source's custom covers. Every step is
-  // best-effort so one failure cannot block removing the source entry itself.
+  private async credentialPassword(): Promise<string> {
+    if (this.password !== '') {
+      return this.password;
+    }
+    const existing = await AppContext.credentials.get(this.sourceId);
+    return existing === undefined ? '' : existing.password;
+  }
+
+  private async save(): Promise<void> {
+    const source = this.source;
+    if (source === undefined || this.saving) {
+      return;
+    }
+    this.saving = true;
+    try {
+      if (this.label.trim() !== '') {
+        AppContext.sourceStore.rename(source.id, this.label.trim());
+      }
+      if (source.type === 'smb') {
+        const password = await this.credentialPassword();
+        const user = this.user.trim();
+        const domain = this.domain.trim();
+        if (user === '' && password === '') {
+          await AppContext.credentials.remove(source.id);
+        } else {
+          await AppContext.credentials.put(source.id, { user: user, password: password, domain: domain });
+        }
+      }
+      this.password = '';
+      this.getUIContext().getPromptAction().showToast({ message: '已保存' });
+      this.notifySourcesChanged();
+    } catch (e) {
+      this.getUIContext().getPromptAction().showToast({ message: '保存失败，请重试' });
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  private async testConnection(): Promise<void> {
+    const source = this.source;
+    if (source === undefined || source.type !== 'smb' || source.smb === undefined ||
+      this.testing) {
+      return;
+    }
+    this.testing = true;
+    try {
+      const password = await this.credentialPassword();
+      await SmbProbe.test(source.smb, this.user.trim(), password, this.domain.trim());
+      this.getUIContext().getPromptAction().showToast({ message: '连接成功' });
+    } catch (e) {
+      this.getUIContext().getPromptAction().showToast({
+        message: '连接失败，请检查主机、共享名与账号密码'
+      });
+    } finally {
+      this.testing = false;
+    }
+  }
+
+  private toggleEnabled(value: boolean): void {
+    this.sourceEnabled = value;
+    AppContext.sourceStore.setEnabled(this.sourceId, value);
+    this.notifySourcesChanged();
+  }
+
   private async deleteSource(): Promise<void> {
     if (this.deleting) {
       return;
     }
-    this.deleting = true;
-    const id = this.sourceId;
-    try {
-      MediaSourceFactory.drop(id);
-    } catch (e) {
-      console.warn(`删除来源: 释放媒体缓存失败: ${e}`);
-    }
-    try {
-      await SmbClientFactory.drop(id);
-    } catch (e) {
-      console.warn(`删除来源: 断开 SMB 会话失败: ${e}`);
-    }
-    try {
-      await AppContext.credentials.remove(id);
-    } catch (e) {
-      console.warn(`删除来源: 删除凭据失败: ${e}`);
-    }
-    try {
-      AppContext.libraryStore.invalidate(id);
-    } catch (e) {
-      console.warn(`删除来源: 清空目录缓存失败: ${e}`);
-    }
-    try {
-      AppContext.recentIndex.remove(id);
-    } catch (e) {
-      console.warn(`删除来源: 删除最近索引失败: ${e}`);
-    }
-    try {
-      AppContext.cover.removeBySource(id);
-    } catch (e) {
-      console.warn(`删除来源: 删除封面失败: ${e}`);
-    }
-    try {
-      AppContext.historyStore.removeBySource(id);
-      AppContext.historyStore.save();
-    } catch (e) {
-      console.warn(`删除来源: 删除播放历史失败: ${e}`);
-    }
-    try {
-      AppContext.sourceStore.remove(id);
-    } catch (e) {
-      console.warn(`删除来源: 写入来源列表失败: ${e}`);
-    }
-    const errors: string[] = AppStorage.get<string[]>('sourceErrors') ?? [];
-    if (errors.includes(id)) {
-      AppStorage.setOrCreate('sourceErrors', errors.filter((sid: string) => sid !== id));
-    }
-    this.deleting = false;
-    this.notifySourcesChanged();
-    this.pathStack.pop();
-  }
-
-  private clearCache(): void {
-    AppContext.preview.cleanup(0).then(() => AppContext.thumb.cleanup(0)).then(async () => {
-      this.cacheSize = await AppContext.thumb.cacheSize() + await AppContext.preview.cacheSize();
-      this.getUIContext().getPromptAction().showToast({ message: '缓存已清理' });
-    }).catch((err: Error) => {
-      console.warn(`清理缓存失败: ${err.message}`);
-      this.getUIContext().getPromptAction().showToast({ message: '清理失败，请重试' });
+    const result = await this.getUIContext().getPromptAction().showDialog({
+      title: '删除来源',
+      message: '将同时清除该来源的凭据、缓存、播放历史、收藏与封面，且不可撤销。',
+      buttons: [{ text: '取消', color: '#666666' }, { text: '删除', color: '#CC3333' }]
     });
-  }
-
-  // Persist the default cover-frame second, hand it to the live thumbnail
-  // service and clear the thumbnail cache so existing covers regenerate at the
-  // new position. Validation is integer 0..3600.
-  private saveCoverSeconds(): void {
-    // Number('') is 0, so blank input would silently save 0; reject it.
-    const text = this.coverSecondsText.trim();
-    const n = Number(text);
-    if (text === '' || !Number.isInteger(n) || n < 0 || n > 3600) {
-      this.getUIContext().getPromptAction().showToast({ message: '请输入 0-3600 的整数' });
+    if (result.index !== 1) {
       return;
     }
-    AppContext.settings.setCoverFrameSeconds(n);
-    AppContext.settings.save();
-    AppContext.thumb.setDefaultFrameSeconds(n);
-    this.coverSecondsText = `${n}`;
-    AppContext.thumb.cleanup(0).then(async () => {
-      this.cacheSize = await AppContext.thumb.cacheSize();
-      this.getUIContext().getPromptAction().showToast({ message: '已保存，缩略图缓存已清理' });
-    }).catch((err: Error) => {
-      console.warn(`清理缩略图缓存失败: ${err.message}`);
-      this.getUIContext().getPromptAction().showToast({ message: '已保存，缓存清理失败' });
-    });
+    this.deleting = true;
+    try {
+      await AppContext.mutations.removeSource(this.sourceId);
+      this.notifySourcesChanged();
+      this.pathStack.pop();
+    } finally {
+      this.deleting = false;
+    }
+  }
+
+  private async reauthorizeLocal(): Promise<void> {
+    const source = this.source;
+    if (source === undefined || source.type !== 'local' || source.localRootUri === undefined) {
+      return;
+    }
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const options = new picker.DocumentSelectOptions();
+    options.maxSelectNumber = 1;
+    options.selectMode = picker.DocumentSelectMode.FOLDER;
+    const uris = await new picker.DocumentViewPicker(context).select(options);
+    if (uris.length === 0) {
+      return;
+    }
+    if (uris[0] !== source.localRootUri) {
+      this.getUIContext().getPromptAction().showToast({ message: '请选择同一文件夹' });
+      return;
+    }
+    try {
+      const mode = fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE |
+        fileShare.OperationMode.CREATE_MODE | fileShare.OperationMode.DELETE_MODE |
+        fileShare.OperationMode.RENAME_MODE;
+      await fileShare.persistPermission([{ uri: uris[0], operationMode: mode }]);
+      this.getUIContext().getPromptAction().showToast({ message: '写入权限已更新' });
+    } catch (e) {
+      this.getUIContext().getPromptAction().showToast({ message: '授权失败，请重试' });
+    }
   }
 
   build() {
     NavDestination() {
-      Column({ space: 16 }) {
+      Column({ space: 14 }) {
         Row({ space: 8 }) {
           Button('←').onClick(() => this.pathStack.pop())
-          Text('设置').fontSize(20).fontWeight(FontWeight.Bold).layoutWeight(1)
+          Text('来源设置').fontSize(20).fontWeight(FontWeight.Bold)
+            .fontColor(this.colors().textPrimary).layoutWeight(1)
+          Button('全局设置').fontSize(12)
+            .onClick(() => this.pathStack.pushPath({ name: Routes.SETTINGS_GENERAL }))
         }.width('100%').padding(12)
 
-        Row({ space: 12 }) {
-          Text('缩略图/预览缓存').fontSize(16)
-          Blank()
-          Text(`${(this.cacheSize / 1048576).toFixed(1)} MB`).fontSize(14).fontColor('#888')
-          Button('清理').onClick(() => this.clearCache())
-        }.width('100%').padding({ left: 16, right: 16 })
-
-        Row({ space: 12 }) {
-          Text('默认封面时间（秒）').fontSize(16)
-          Blank()
-          TextInput({ text: this.coverSecondsText })
-            .type(InputType.Number)
-            .width(90)
-            .onChange((value: string) => this.coverSecondsText = value)
-          Button('保存').onClick(() => this.saveCoverSeconds())
-        }.width('100%').padding({ left: 16, right: 16 })
-
-        if (this.sourceId !== '') {
-          Divider().color('#e5e5e5')
-          Row({ space: 8 }) {
+        if (this.source === undefined) {
+          Text('来源不存在').fontSize(14).fontColor('#888')
+        } else {
+          Row({ space: 10 }) {
             TextInput({ text: this.label, placeholder: '显示名称' })
               .layoutWeight(1)
               .onChange((value: string) => this.label = value)
-            Button('保存名称').onClick(() => {
-              if (this.label.trim() === '') {
-                return;
-              }
-              AppContext.sourceStore.rename(this.sourceId, this.label);
-              this.notifySourcesChanged();
-              this.getUIContext().getPromptAction().showToast({ message: '已保存' });
-            })
+            Button('保存名称').onClick(() => this.save().catch((err: Error) => {
+              console.warn(`保存失败: ${err.message}`);
+            }))
           }.width('100%').padding({ left: 16, right: 16 })
-          Button('禁用此来源')
-            .width('90%')
-            .onClick(() => {
-              AppContext.sourceStore.setEnabled(this.sourceId, false);
-              this.notifySourcesChanged();
-              this.pathStack.pop();
-            })
+
+          if (this.source.type === 'smb' && this.source.smb !== undefined) {
+            Column({ space: 4 }) {
+              Text(`主机：${this.source.smb.host}:${this.source.smb.port}`)
+                .fontSize(12).fontColor('#888').width('100%')
+              Text(`共享：${this.source.smb.share}`).fontSize(12).fontColor('#888').width('100%')
+              if (this.source.smb.rootPath !== '') {
+                Text(`根路径：${this.source.smb.rootPath}`).fontSize(12).fontColor('#888')
+                  .width('100%')
+              }
+              Text('如需更换主机、端口或共享，请删除来源后重新添加')
+                .fontSize(11).fontColor('#AA7700').width('100%')
+            }.padding({ left: 16, right: 16 })
+
+            TextInput({ text: this.user, placeholder: '账号' })
+              .padding({ left: 16, right: 16 })
+              .onChange((value: string) => this.user = value)
+            TextInput({ text: this.password, placeholder: '密码（留空不修改）' })
+              .type(InputType.Password)
+              .padding({ left: 16, right: 16 })
+              .onChange((value: string) => this.password = value)
+            TextInput({ text: this.domain, placeholder: '域（可空）' })
+              .padding({ left: 16, right: 16 })
+              .onChange((value: string) => this.domain = value)
+            Row({ space: 12 }) {
+              Button(this.testing ? '测试中…' : '测试连接')
+                .layoutWeight(1)
+                .enabled(!this.testing)
+                .onClick(() => this.testConnection().catch((err: Error) => {
+                  console.warn(`测试连接失败: ${err.message}`);
+                }))
+              Button(this.saving ? '保存中…' : '保存')
+                .layoutWeight(1)
+                .enabled(!this.saving)
+                .onClick(() => this.save().catch((err: Error) => {
+                  console.warn(`保存失败: ${err.message}`);
+                }))
+            }.padding({ left: 16, right: 16 })
+          }
+
+          if (this.source.type === 'local') {
+            Text(this.source.localRootUri ?? '').fontSize(12).fontColor('#888')
+              .padding({ left: 16, right: 16 }).width('100%')
+            Button('重新授权写入')
+              .width('90%')
+              .onClick(() => this.reauthorizeLocal().catch((err: Error) => {
+                console.warn(`重新授权失败: ${err.message}`);
+              }))
+          }
+
+          Divider().color('#E5E5E5')
+          Row({ space: 12 }) {
+            Text('启用此来源').fontSize(16).layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.sourceEnabled })
+              .onChange((value: boolean) => this.toggleEnabled(value))
+          }.width('100%').padding({ left: 16, right: 16 })
+
           Button('删除此来源')
             .width('90%')
-            .backgroundColor('#f2f2f2')
-            .fontColor('#c33')
+            .backgroundColor('#F2E6E6')
+            .fontColor('#CC3333')
             .enabled(!this.deleting)
-            .onClick(() => {
-              this.deleteSource().catch((err: Error) => {
-                console.warn(`删除来源失败: ${err.message}`);
-              });
-            })
+            .onClick(() => this.deleteSource().catch((err: Error) => {
+              console.warn(`删除来源失败: ${err.message}`);
+            }))
         }
 
         Blank()
-        Text(`NXplayer ${this.version}`).fontSize(12).fontColor('#888').margin({ bottom: 16 })
-      }.width('100%').height('100%')
+        Text(`NXplayer ${this.version}`).fontSize(12)
+          .fontColor(this.colors().textSecondary).margin({ bottom: 16 })
+      }.width('100%').height('100%').backgroundColor(this.colors().background)
     }.hideTitleBar(true)
   }
 }

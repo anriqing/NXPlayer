@@ -1,6 +1,7 @@
 import { MediaSource, PlaybackTarget } from '../service/media/MediaSource';
 import { FrameExtractor } from '../service/media/FrameExtractor';
 import { image } from '@kit.ImageKit';
+import { AppTheme } from '../service/theme/AppTheme';
 
 const PREVIEW_WIDTH: number = 480;
 const PREVIEW_HEIGHT: number = 270;
@@ -26,6 +27,7 @@ export struct CoverPickerDialog {
   @State applying: boolean = false;
   @State probing: boolean = false;
   @State hint: string = '';
+  @StorageProp('isDark') isDark: boolean = false;
   onApplied: (positionMs: number) => void = () => {};
   onCancel: () => void = () => {};
   private requestSeq: number = 0;
@@ -204,6 +206,7 @@ export struct CoverPickerDialog {
   build() {
     Column({ space: 12 }) {
       Text(`截取 ${format(this.positionMs)} 作为封面`).fontSize(16)
+        .fontColor(AppTheme.colors(this.isDark).textPrimary)
       if (this.hint !== '') {
         Text(this.hint).fontSize(11).fontColor('#c80')
       }
@@ -236,7 +239,8 @@ export struct CoverPickerDialog {
           .onClick(() => this.apply())
       }
     }
-    .padding(20).width('90%').backgroundColor(Color.White).borderRadius(12)
+    .padding(20).width('90%')
+    .backgroundColor(AppTheme.colors(this.isDark).surface).borderRadius(12)
   }
 }
 

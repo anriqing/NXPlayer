@@ -1,16 +1,12 @@
 import { TimeFormat } from '../utils/TimeFormat';
 
-// Playback rates offered by the speed menu.
-const SPEED_OPTIONS: number[] = [0.5, 0.75, 1, 1.25, 1.5, 2];
-
 function speedLabel(value: number): string {
-  return value === 1 ? '1.0×' : `${value}×`;
+  return Math.abs(value - 1) < 0.001 ? '1.0×' : `${value}×`;
 }
 
 // Translucent overlay for the player: title/back bar, a seek slider flanked by
-// elapsed/total labels, and the central transport buttons. All behavior is
-// delegated to the callbacks so the page owns engine state. When locked, every
-// control except the unlock button is removed so a stray tap cannot interfere.
+// elapsed/total labels, transport buttons and secondary options. All behavior
+// is delegated to the page so the engine state stays in one place.
 @Component
 export struct PlayerControls {
   @Prop title: string = '';
@@ -19,6 +15,13 @@ export struct PlayerControls {
   @Prop playing: boolean = false;
   @Prop locked: boolean = false;
   @Prop currentSpeed: number = 1;
+  @Prop seekStepMs: number = 10000;
+  @Prop remainingMode: boolean = false;
+  @Prop buffering: boolean = false;
+  @Prop orientationLabel: string = '自动';
+  @Prop hasPrev: boolean = false;
+  @Prop hasNext: boolean = false;
+  @Prop speedOptions: number[] = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
   @Prop previewUris: string[] = [];
   @Prop previewIntervalMs: number = 0;
   @Prop previewCount: number = 0;
@@ -28,11 +31,16 @@ export struct PlayerControls {
   onTogglePlay: () => void = () => {};
   onSeek: (ms: number) => void = () => {};
   onSeekStateChange: (dragging: boolean) => void = () => {};
-  onJump: (deltaMs: number) => void = () => {};
+  onSeekBy: (deltaMs: number) => void = () => {};
   onSpeed: (speed: number) => void = () => {};
+  onCustomSpeed: () => void = () => {};
   onScale: () => void = () => {};
+  onOrientation: () => void = () => {};
+  onToggleTimeMode: () => void = () => {};
   onLock: () => void = () => {};
   onMore: () => void = () => {};
+  onPrev: () => void = () => {};
+  onNext: () => void = () => {};
   onBackgroundTap: () => void = () => {};
 
   private previewRatio(): number {
@@ -60,37 +68,92 @@ export struct PlayerControls {
     return index >= 0 ? index * this.previewIntervalMs : this.positionMs;
   }
 
+  private durationLabel(): string {
+    if (this.remainingMode) {
+      const rest = Math.max(0, this.durationMs - this.positionMs);
+      return `-${TimeFormat.duration(rest)}`;
+    }
+    return TimeFormat.duration(this.durationMs);
+  }
+
+  @Builder
+  private iconButton(icon: Resource, enabled: boolean, action: () => void,
+    hold: (() => void) | undefined = undefined) {
+    Button({ type: ButtonType.Circle }) {
+      Image(icon).width(26).height(26).fillColor(Color.White)
+    }
+    .width(48)
+    .height(48)
+    .backgroundColor('#33FFFFFF')
+    .opacity(enabled ? 1 : 0.35)
+    .enabled(enabled)
+    .onClick(action)
+    .gesture(LongPressGesture({ repeat: true, duration: 400 }).onAction(() => {
+      if (hold !== undefined) {
+        hold();
+      }
+    }))
+  }
+
   build() {
     Column() {
       if (this.locked) {
-        Button('解锁').onClick(() => this.onLock())
+        Column({ space: 12 }) {
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_unlock')).width(30).height(30).fillColor(Color.White)
+          }
+          .width(56).height(56).backgroundColor('#33FFFFFF')
+          .onClick(() => this.onLock())
+          Text('已锁定，点击解锁').fontSize(12).fontColor(Color.White)
+        }
       } else {
-        Row({ space: 12 }) {
-          Button('←').onClick(() => this.onBack())
-          Text(this.title).fontSize(16).fontColor(Color.White).layoutWeight(1)
+        Row({ space: 8 }) {
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_back')).width(24).height(24).fillColor(Color.White)
+          }
+          .width(40).height(40).backgroundColor('#33FFFFFF')
+          .onClick(() => this.onBack())
+          Text(this.title).fontSize(15).fontColor(Color.White).layoutWeight(1)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button('锁').onClick(() => this.onLock())
-          Button('倍速').onClick(() => this.showSpeedMenu = !this.showSpeedMenu)
-          Button('比例').onClick(() => this.onScale())
-          Button('⋮').onClick(() => this.onMore())
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_lock')).width(22).height(22).fillColor(Color.White)
+          }
+          .width(40).height(40).backgroundColor('#33FFFFFF')
+          .onClick(() => this.onLock())
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_more')).width(22).height(22).fillColor(Color.White)
+          }
+          .width(40).height(40).backgroundColor('#33FFFFFF')
+          .onClick(() => this.onMore())
         }.width('100%').padding(12)
+
         if (this.showSpeedMenu) {
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
-            ForEach(SPEED_OPTIONS, (value: number) => {
+            ForEach(this.speedOptions, (value: number) => {
               Button(speedLabel(value))
                 .fontSize(13)
-                .backgroundColor(this.currentSpeed === value ? '#2a7' : '#33FFFFFF')
+                .backgroundColor(Math.abs(this.currentSpeed - value) < 0.001 ? '#22AA77' : '#33FFFFFF')
                 .margin(4)
                 .onClick(() => {
                   this.showSpeedMenu = false;
                   this.onSpeed(value);
                 })
             }, (value: number) => String(value))
+            Button('自定义…')
+              .fontSize(13)
+              .backgroundColor('#33FFFFFF')
+              .margin(4)
+              .onClick(() => {
+                this.showSpeedMenu = false;
+                this.onCustomSpeed();
+              })
           }
           .width('100%')
           .padding({ left: 12, right: 12 })
         }
+
         Blank()
+
         if (this.scrubbing && this.previewCount > 0 && this.previewIntervalMs > 0) {
           Row() {
             Blank().layoutWeight(Math.max(5, Math.min(95, this.previewRatio() * 100)))
@@ -106,6 +169,7 @@ export struct PlayerControls {
             Blank().layoutWeight(Math.max(5, 100 - Math.min(95, this.previewRatio() * 100)))
           }.width('100%').padding({ left: 16, right: 16 })
         }
+
         Row({ space: 8 }) {
           Text(TimeFormat.duration(this.positionMs)).fontSize(12).fontColor(Color.White)
           Slider({ value: this.positionMs, min: 0, max: Math.max(1, this.durationMs) })
@@ -121,13 +185,37 @@ export struct PlayerControls {
                 this.onSeekStateChange(false);
               }
             })
-          Text(TimeFormat.duration(this.durationMs)).fontSize(12).fontColor(Color.White)
+          Text(this.durationLabel()).fontSize(12).fontColor(Color.White)
+            .onClick(() => this.onToggleTimeMode())
         }.width('100%').padding({ left: 16, right: 16 })
-        Row({ space: 24 }) {
-          Button('«10').onClick(() => this.onJump(-10000))
-          Button(this.playing ? '⏸' : '▶').onClick(() => this.onTogglePlay())
-          Button('10»').onClick(() => this.onJump(10000))
-        }.width('100%').justifyContent(FlexAlign.Center).padding(16)
+
+        Row({ space: 14 }) {
+          this.iconButton($r('app.media.ic_prev'), this.hasPrev, () => this.onPrev())
+          this.iconButton($r('app.media.ic_rewind'), true, () => this.onSeekBy(-this.seekStepMs),
+            () => this.onSeekBy(-this.seekStepMs))
+          Button({ type: ButtonType.Circle }) {
+            Image(this.playing ? $r('app.media.ic_pause') : $r('app.media.ic_play'))
+              .width(30).height(30).fillColor(Color.White)
+          }
+          .width(56).height(56).backgroundColor('#CC22AA77')
+          .onClick(() => this.onTogglePlay())
+          this.iconButton($r('app.media.ic_forward'), true, () => this.onSeekBy(this.seekStepMs),
+            () => this.onSeekBy(this.seekStepMs))
+          this.iconButton($r('app.media.ic_next'), this.hasNext, () => this.onNext())
+        }.width('100%').justifyContent(FlexAlign.Center).padding(12)
+
+        Row({ space: 10 }) {
+          Button(`倍速 ${speedLabel(this.currentSpeed)}`)
+            .fontSize(12)
+            .backgroundColor('#33FFFFFF')
+            .onClick(() => this.showSpeedMenu = !this.showSpeedMenu)
+          Button('比例').fontSize(12).backgroundColor('#33FFFFFF')
+            .onClick(() => this.onScale())
+          Button(`方向 ${this.orientationLabel}`).fontSize(12).backgroundColor('#33FFFFFF')
+            .onClick(() => this.onOrientation())
+          Blank()
+          Text(`${Math.round(this.seekStepMs / 1000)} 秒`).fontSize(11).fontColor('#CCFFFFFF')
+        }.width('100%').padding({ left: 16, right: 16, bottom: 12 })
       }
     }
     .width('100%').height('100%')

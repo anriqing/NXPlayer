@@ -104,5 +104,13 @@ export default function scannerTest() {
       expect(seen.length > 0).assertTrue();
       expect(seen[seen.length - 1]).assertEqual(result.entries.length);
     });
+    it('tokenPauseState', 0, () => {
+      const token = new ScanToken();
+      expect(token.paused).assertFalse();
+      token.pause();
+      expect(token.paused).assertTrue();
+      token.resume();
+      expect(token.paused).assertFalse();
+    });
   });
 }

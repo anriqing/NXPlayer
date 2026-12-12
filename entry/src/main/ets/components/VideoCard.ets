@@ -1,7 +1,9 @@
 import { MediaItem } from '../model/Types';
 import { TimeFormat } from '../utils/TimeFormat';
 import { MediaSource } from '../service/media/MediaSource';
+import { MediaProbe } from '../service/media/FrameExtractor';
 import { AppContext } from '../common/AppContext';
+import { AppTheme } from '../service/theme/AppTheme';
 
 // Grid tile for a single directory entry. aboutToAppear kicks off a background
 // thumbnail request; the cache serves repeat visits immediately, otherwise the
@@ -13,11 +15,19 @@ export struct VideoCard {
   thumbUri: string = '';
   isNew: boolean = false;
   source: MediaSource | undefined = undefined;
+  selectable: boolean = false;
+  selected: boolean = false;
+  progressRatio: number = 0;
+  progressLabel: string = '';
+  cachedThumbUri: string = '';
   onOpen: () => void = () => {};
+  onLongPress: () => void = () => {};
   @State localThumb: string = '';
+  @State localDurationMs: number = 0;
   // Bumped whenever a cover is created or removed; re-evaluating build() picks
   // up the new cover file for every on-screen card without a page reload.
   @StorageLink('coverRefreshToken') coverToken: number = 0;
+  @StorageProp('isDark') isDark: boolean = false;
   // Cleared on disappear so a thumbnail finishing after the card is recycled
   // cannot write @State on a dead component.
   private active: boolean = true;
@@ -46,14 +56,24 @@ export struct VideoCard {
     return size;
   }
 
+  private durationMs(): number {
+    if (this.item.durationMs !== undefined && this.item.durationMs > 0) {
+      return this.item.durationMs;
+    }
+    return this.localDurationMs;
+  }
+
   aboutToAppear(): void {
     if (this.item.isDir || !this.item.playable || this.source === undefined) {
       return;
     }
     this.active = true;
-    AppContext.thumb.request(this.source, this.item, (path: string) => {
+    AppContext.thumb.request(this.source, this.item, (path: string, meta?: MediaProbe) => {
       if (this.active) {
         this.localThumb = path;
+        if (meta !== undefined && meta.durationMs > 0) {
+          this.localDurationMs = meta.durationMs;
+        }
       }
     }).catch((err: Error) => {
       console.warn(`请求缩略图失败: ${err.message}`);
@@ -72,25 +92,34 @@ export struct VideoCard {
           // aspect ratio, so a vertical video is shown whole (pillarboxed)
           // instead of being stretched or cropped.
           Image(this.coverPath()).width('100%').height('100%').objectFit(ImageFit.Contain)
+        } else if (this.cachedThumbUri !== '') {
+          Image(this.cachedThumbUri).width('100%').height('100%').objectFit(ImageFit.Contain)
         } else if (this.localThumb !== '') {
           Image(this.localThumb).width('100%').height('100%').objectFit(ImageFit.Contain)
         } else {
           Column() {
             Text(this.item.isDir ? '📁' : '🎬').fontSize(36)
-          }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor('#eeeeee')
+          }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+          .backgroundColor(AppTheme.colors(this.isDark).surfaceAlt)
         }
         if (!this.item.isDir && !this.item.playable) {
           Text('不支持').fontSize(10).fontColor(Color.White).backgroundColor('#c33')
             .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(4)
-            .position({ x: 6, y: 6 })
+            .position({ x: this.selectable ? 34 : 6, y: 6 })
+        }
+        if (this.selectable) {
+          Text(this.selected ? '✓' : '').fontSize(14).fontColor(Color.White)
+            .width(24).height(24).textAlign(TextAlign.Center)
+            .backgroundColor(this.selected ? '#22AA77' : '#66000000')
+            .borderRadius(12).position({ x: 6, y: 6 })
         }
         if (this.isNew) {
           Text('NEW').fontSize(10).fontColor(Color.White).backgroundColor('#2a7')
             .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(4)
             .position({ x: '78%', y: 6 })
         }
-        if (this.item.durationMs !== undefined && this.item.durationMs > 0) {
-          Text(TimeFormat.duration(this.item.durationMs)).fontSize(10).fontColor(Color.White)
+        if (this.durationMs() > 0) {
+          Text(TimeFormat.duration(this.durationMs())).fontSize(10).fontColor(Color.White)
             .backgroundColor('#66000000').padding({ left: 4, right: 4 }).borderRadius(2)
             .position({ x: 6, y: '75%' })
         }
@@ -99,13 +128,22 @@ export struct VideoCard {
       // intentional letterboxing rather than an empty/missing image.
       .width('100%').aspectRatio(16 / 9).borderRadius(8).clip(true).backgroundColor('#111111')
 
-      Text(this.item.name).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(this.item.name).fontSize(13)
+        .fontColor(AppTheme.colors(this.isDark).textPrimary)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%').margin({ top: 6 })
       Text(this.subtitle())
-        .fontSize(11).fontColor('#888').width('100%').maxLines(1)
+        .fontSize(11).fontColor(AppTheme.colors(this.isDark).textSecondary).width('100%').maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (this.progressRatio > 0) {
+        Progress({ value: this.progressRatio * 100, total: 100, type: ProgressType.Linear })
+          .width('100%').height(3).color('#22AA77').backgroundColor('#33FFFFFF')
+        Text(this.progressLabel).fontSize(10)
+          .fontColor(AppTheme.colors(this.isDark).textSecondary).width('100%').maxLines(1)
+      }
     }
     .width('100%')
     .onClick(() => this.onOpen())
+    .priorityGesture(LongPressGesture({ repeat: false }).onAction(() => this.onLongPress()))
   }
 }

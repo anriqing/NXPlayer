@@ -132,6 +132,14 @@ export class HybridSmbAdapter implements SmbClient {
     return this.meta.stat(path);
   }
 
+  async remove(path: string): Promise<void> {
+    await this.meta.remove(path);
+  }
+
+  async rename(path: string, newName: string): Promise<void> {
+    await this.meta.rename(path, newName);
+  }
+
   // Validate the path exists via libsmb2 stat (also captures the size) and
   // return an opaque token. No native handle is retained across calls.
   async open(path: string): Promise<number> {

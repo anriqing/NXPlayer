@@ -1,6 +1,7 @@
 import { picker, fileShare } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { SmbServer } from '../model/Types';
+import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
 
 // Add-source form. Local mode opens the system folder picker and persists read
 // permission on the chosen URI; SMB mode collects server and credential fields.
@@ -17,9 +18,14 @@ export struct SourceEditDialog {
   @State user: string = '';
   @State password: string = '';
   @State errorText: string = '';
+  @StorageProp('isDark') isDark: boolean = false;
   onSave: (label: string, localUri: string, server: SmbServer | undefined, user: string, password: string) => Promise<void> =
     async (label: string, localUri: string, server: SmbServer | undefined, user: string, password: string) => {
     };
+
+  private colors(): ThemeColors {
+    return AppTheme.colors(this.isDark);
+  }
 
   private async pickFolder(): Promise<void> {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -30,7 +36,11 @@ export struct SourceEditDialog {
     if (uris.length === 0) {
       return;
     }
-    await fileShare.persistPermission([{ uri: uris[0], operationMode: fileShare.OperationMode.READ_MODE }]);
+    // Read plus write so the library can rename/delete files in this folder.
+    const mode = fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE |
+      fileShare.OperationMode.CREATE_MODE | fileShare.OperationMode.DELETE_MODE |
+      fileShare.OperationMode.RENAME_MODE;
+    await fileShare.persistPermission([{ uri: uris[0], operationMode: mode }]);
     await this.onSave(this.label === '' ? '本地目录' : this.label, uris[0], undefined, '', '');
     this.show = false;
   }
@@ -75,7 +85,7 @@ export struct SourceEditDialog {
     Column() {
       Scroll() {
         Column({ space: 12 }) {
-          Text('添加来源').fontSize(20)
+          Text('添加来源').fontSize(20).fontColor(this.colors().textPrimary)
           Row({ space: 12 }) {
             Button('本地目录')
               .type(this.mode === 'local' ? ButtonType.Capsule : ButtonType.Normal)
@@ -105,7 +115,7 @@ export struct SourceEditDialog {
               .type(InputType.Password)
               .onChange((v: string) => this.password = v)
             if (this.errorText !== '') {
-              Text(this.errorText).fontSize(12).fontColor('#c33')
+              Text(this.errorText).fontSize(12).fontColor(this.colors().danger)
             }
             Button('保存 SMB').onClick(() => {
               this.submitSmb();
@@ -119,7 +129,7 @@ export struct SourceEditDialog {
     }
     .padding(20)
     .width('90%')
-    .backgroundColor(Color.White)
+    .backgroundColor(this.colors().surface)
     .borderRadius(12)
   }
 }

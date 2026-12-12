@@ -4,35 +4,51 @@ import { PlaybackTarget, TargetKind } from './MediaSource';
 import { withTimeout } from '../../utils/Async';
 import { Limits } from '../../common/Constants';
 
+export interface MediaProbe {
+  durationMs: number;
+  width: number;
+  height: number;
+}
+
 // Extracts metadata and single frames from a playback target. Local files are
 // read through fd-based extractors; SMB entries arrive as HTTP targets pointing
 // at the local proxy, so the URL source path is used for them. Every extractor
 // is released in finally so failed probes never leak native resources, and each
 // native call is bounded so a slow file cannot hang its caller indefinitely.
 export class FrameExtractor {
-  // Duration in milliseconds, or 0 when the metadata has none.
-  static async duration(target: PlaybackTarget): Promise<number> {
+  // Duration and resolution in one pass. Unsupported fields come back as 0.
+  static async probe(target: PlaybackTarget): Promise<MediaProbe> {
     const extractor = await media.createAVMetadataExtractor();
     try {
-      return await withTimeout((async (): Promise<number> => {
+      return await withTimeout((async (): Promise<MediaProbe> => {
         if (target.kind === TargetKind.HTTP) {
           await extractor.setUrlSource(target.url);
         } else {
           extractor.fdSrc = { fd: target.fd };
         }
         const meta = await extractor.fetchMetadata();
-        const value = meta.duration === undefined ? 0 : Number(meta.duration);
-        return Number.isFinite(value) ? value : 0;
-      })(), Limits.DURATION_TIMEOUT_MS, '读取时长');
+        const duration = meta.duration === undefined ? 0 : Number(meta.duration);
+        const width = meta.videoWidth === undefined ? 0 : Number(meta.videoWidth);
+        const height = meta.videoHeight === undefined ? 0 : Number(meta.videoHeight);
+        return {
+          durationMs: Number.isFinite(duration) ? duration : 0,
+          width: Number.isFinite(width) ? width : 0,
+          height: Number.isFinite(height) ? height : 0
+        };
+      })(), Limits.DURATION_TIMEOUT_MS, '读取元数据');
     } finally {
       // Await so the fd is fully released before the caller reuses it (e.g.
-      // duration() then frame() on the same PlaybackTarget).
+      // probe() then frame() on the same PlaybackTarget).
       try {
         await extractor.release();
       } catch (e) {
         // A failed release must not mask the extracted result.
       }
     }
+  }
+
+  static async duration(target: PlaybackTarget): Promise<number> {
+    return (await FrameExtractor.probe(target)).durationMs;
   }
 
   // Returns the frame at positionMs at the video's original size, then scales it

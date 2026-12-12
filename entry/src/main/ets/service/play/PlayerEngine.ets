@@ -8,6 +8,8 @@ import { PlaybackTarget, TargetKind } from '../media/MediaSource';
 export interface PlayerCallbacks {
   onState: (state: string) => void;
   onError: (message: string, code: number) => void;
+  onBuffering?: (buffering: boolean) => void;
+  onVideoSize?: (width: number, height: number) => void;
 }
 
 export class PlayerEngine {
@@ -78,6 +80,29 @@ export class PlayerEngine {
     player.on('error', (err: BusinessError) => {
       callbacks.onError(`无法播放（错误码 ${err.code}）`, err.code);
     });
+    try {
+      player.on('bufferingUpdate', (info: media.BufferingInfoType) => {
+        if (callbacks.onBuffering === undefined) {
+          return;
+        }
+        if (info === media.BufferingInfoType.BUFFERING_START) {
+          callbacks.onBuffering(true);
+        } else if (info === media.BufferingInfoType.BUFFERING_END) {
+          callbacks.onBuffering(false);
+        }
+      });
+    } catch (e) {
+      console.warn(`注册缓冲事件失败: ${(e as Error).message}`);
+    }
+    try {
+      player.on('videoSizeChange', (width: number, height: number) => {
+        if (callbacks.onVideoSize !== undefined) {
+          callbacks.onVideoSize(width, height);
+        }
+      });
+    } catch (e) {
+      console.warn(`注册画面尺寸事件失败: ${(e as Error).message}`);
+    }
     player.url = target.kind === TargetKind.HTTP ? target.url : `fd://${target.fd}`;
   }
 
@@ -87,7 +112,33 @@ export class PlayerEngine {
       return;
     }
     const state = player.state;
-    if (state !== 'prepared' && state !== 'paused' && state !== 'completed') {
+    if (state === 'completed') {
+      // AVPlayer does not restart from 'completed'; rewind, then play on the
+      // seekDone event (with a timer fallback for devices that omit it).
+      try {
+        const resume = (): void => {
+          try {
+            player.off('seekDone', resume);
+          } catch (e) {
+            // Already removed or unsupported.
+          }
+          player.play().catch((err: BusinessError) => {
+            console.warn(`重播失败: ${err.message}`);
+          });
+        };
+        player.on('seekDone', resume);
+        player.seek(0, media.SeekMode.SEEK_PREV_SYNC);
+        setTimeout(() => {
+          if (player.state === 'paused' || player.state === 'completed') {
+            resume();
+          }
+        }, 400);
+      } catch (e) {
+        console.warn(`重播 seek 失败: ${(e as Error).message}`);
+      }
+      return;
+    }
+    if (state !== 'prepared' && state !== 'paused') {
       return;
     }
     player.play().catch((err: BusinessError) => {

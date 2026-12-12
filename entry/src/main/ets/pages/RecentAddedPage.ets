@@ -2,8 +2,7 @@ import { Source, RecentEntry, MediaItem } from '../model/Types';
 import { AppContext } from '../common/AppContext';
 import { Routes, PlayerParams } from '../common/NavigationRoutes';
 import { RecentIndexStore } from '../service/library/RecentIndexStore';
-import { mergeEntries, MergeInput, isEntryNew, visibleEntries, groupEntries } from '../service/library/RecentAddedIndex';
-import { scanAll, ScanSource, ScanToken } from '../service/library/RecentAddedScanner';
+import { isEntryNew, visibleEntries, groupEntries } from '../service/library/RecentAddedIndex';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { MediaSource } from '../service/media/MediaSource';
 import { SmbCredential } from '../service/smb/SmbClient';
@@ -14,26 +13,11 @@ import { RecentGroupHeader } from '../components/RecentGroupHeader';
 import { EmptyState } from '../components/EmptyState';
 import { DetailsSheet } from '../components/DetailsSheet';
 import { CoverPickerDialog } from '../components/CoverPickerDialog';
+import { MediaInfoSheet } from '../components/MediaInfoSheet';
 import { QueueItem } from '../service/play/PlaybackQueue';
-import { Limits, Paths } from '../common/Constants';
-
-// ArkTS forbids structural typing, so MediaSource cannot be passed to scanAll's
-// ScanSource parameter directly; this nominal adapter bridges the two.
-class MediaScanSource implements ScanSource {
-  private source: MediaSource;
-
-  constructor(source: MediaSource) {
-    this.source = source;
-  }
-
-  list(path: string): Promise<MediaItem[]> {
-    return this.source.list(path);
-  }
-}
-
-// A source whose baseline scan keeps timing out would otherwise run a full
-// (up to 180s) scan every time the page opens; retry it at most this often.
-const PARTIAL_RETRY_MS: number = 120000;
+import { Paths } from '../common/Constants';
+import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
+import { pasteboard } from '@kit.BasicServicesKit';
 
 // Cross-source "recently added" list. Entries are served from the per-source
 // indexes on disk first (works offline), then a background scan refreshes them.
@@ -45,40 +29,50 @@ export struct RecentAddedPage {
   @State sources: Source[] = [];
   @State filterSourceId: string = '';
   @State entries: RecentEntry[] = [];
-  @State scanning: boolean = false;
-  @State scannedCount: number = 0;
-  @State partial: boolean = false;
-  @State scanFailed: boolean = false;
+  @StorageProp('scanRunning') scanning: boolean = false;
+  @StorageProp('scanCount') scannedCount: number = 0;
+  @StorageProp('scanLabel') scanLabel: string = '';
+  @StorageProp('scanPartial') partial: boolean = false;
+  @StorageProp('scanFailed') scanFailed: boolean = false;
+  @StorageProp('scanDoneToken') @Watch('onScanDone') scanDoneToken: number = 0;
+  @StorageProp('isDark') isDark: boolean = false;
+  @State refreshing: boolean = false;
+
+  private colors(): ThemeColors {
+    return AppTheme.colors(this.isDark);
+  }
   // Long-press action sheet + cover picker share the same selected entry.
   @State selected: RecentEntry | undefined = undefined;
   @State detailsVisible: boolean = false;
   @State detailsCompat: string = '';
   @State showCoverPicker: boolean = false;
   @State pickerSource: MediaSource | undefined = undefined;
+  @State infoVisible: boolean = false;
+  @State infoEntry: RecentEntry | undefined = undefined;
+  @State infoContainer: string = '';
+  @State infoVideoCodec: string = '';
+  @State infoAudioCodec: string = '';
+  @State infoWidth: number = 0;
+  @State infoHeight: number = 0;
+  @State infoBitrate: string = '';
   @StorageProp('windowWidthVp') windowWidth: number = 360;
-  private token: ScanToken = new ScanToken();
-  // Every scan() gets a generation; only the newest one may clear `scanning`
-  // or reload the cache, so a cancelled run cannot clobber a newer one.
-  private scanGen: number = 0;
   private indexStore: RecentIndexStore = new RecentIndexStore('');
   private mediaSources: Map<string, MediaSource> = new Map();
-  // Sources whose on-disk index was corrupt; the next scan must be a full
-  // baseline rebuild (never an incremental merge over an empty index).
-  private rebuildNeeded: Set<string> = new Set();
 
   aboutToAppear(): void {
     this.sources = AppContext.sourceStore.list().filter((s) => s.enabled);
     const files = AppContext.ctx?.filesDir ?? '';
     this.indexStore = new RecentIndexStore(`${files}/${Paths.RECENT_DIR}`);
     this.reloadCache();
-    this.scan(false);
+    AppContext.scan.ensureScanned(false);
     this.preloadSources().catch((err: Error) => {
       console.warn(`预加载来源失败: ${err.message}`);
     });
   }
 
-  aboutToDisappear(): void {
-    this.token.cancel();
+  onScanDone(): void {
+    this.reloadCache();
+    this.entries = this.entries.slice();
   }
 
   private visibleSources(): Source[] {
@@ -106,7 +100,6 @@ export struct RecentAddedPage {
   // the next scan rebuilds it from a full listing instead of marking every
   // cached entry new or missing.
   private scheduleRebuild(sourceId: string): void {
-    this.rebuildNeeded.add(sourceId);
     const stored = AppContext.sourceStore.get(sourceId);
     if (stored !== undefined) {
       stored.baselineDone = false;
@@ -115,114 +108,14 @@ export struct RecentAddedPage {
     }
   }
 
-  private async scan(full: boolean): Promise<void> {
-    this.token.cancel();
-    this.token = new ScanToken();
-    const token = this.token;
-    const gen = ++this.scanGen;
-    this.scanning = true;
-    this.partial = false;
-    this.scanFailed = false;
-    this.scannedCount = 0;
-    try {
-      for (const source of this.visibleSources()) {
-        if (gen !== this.scanGen || token.cancelled) {
-          return;
-        }
-        // A source with a corrupt index must never be skipped: it needs a full
-        // baseline rebuild regardless of the retry/incremental windows.
-        const forced = this.rebuildNeeded.has(source.id);
-        const current = AppContext.sourceStore.get(source.id) ?? source;
-        const recentlyTriedPartial = !full && !forced && !current.baselineDone &&
-          current.lastScanAt > 0 && Date.now() - current.lastScanAt < PARTIAL_RETRY_MS;
-        const skip = !forced && (recentlyTriedPartial || (!full && current.baselineDone &&
-          Date.now() - current.lastScanAt < Limits.INCREMENTAL_MIN_INTERVAL_MS));
-        if (skip) {
-          continue;
-        }
-        const base = this.scannedCount;
-        const rebuilt = await this.scanOne(source, token, (count: number) => {
-          this.scannedCount = base + count;
-        });
-        // Keep the forced flag on failure so the next scan retries the baseline.
-        if (forced && rebuilt) {
-          this.rebuildNeeded.delete(source.id);
-        }
-      }
-    } catch (e) {
-      console.error(`RecentAddedPage: scan failed: ${e}`);
-    } finally {
-      if (gen === this.scanGen) {
-        this.scanning = false;
-        this.reloadCache();
-      }
+  private refreshAll(): void {
+    if (this.refreshing) {
+      return;
     }
-  }
-
-  private async scanOne(source: Source, token: ScanToken, onProgress: (count: number) => void): Promise<boolean> {
-    const credential = await AppContext.credentials.get(source.id);
-    let cred: SmbCredential;
-    if (credential === undefined) {
-      cred = { user: '', password: '', domain: '' };
-    } else {
-      cred = credential;
-    }
-    let mediaSource: MediaSource;
-    try {
-      mediaSource = await MediaSourceFactory.create(source, AppContext.httpServer, cred);
-    } catch (e) {
-      return false;
-    }
-    if (token.cancelled) {
-      return false;
-    }
-    this.mediaSources.set(source.id, mediaSource);
-    // Read the current stored source: a corrupt index may have just reset its
-    // baseline flags, and this page's `source` snapshot would still say done.
-    const current = AppContext.sourceStore.get(source.id);
-    const baselineMode = current === undefined ? !source.baselineDone : !current.baselineDone;
-    // Capture the start time before scanning so merged entries get
-    // firstSeen = scanStart, then set baselineAt strictly after it below.
-    const scanStart = Date.now();
-    const result = await scanAll(new MediaScanSource(mediaSource), token, onProgress);
-    if (token.cancelled) {
-      return false;
-    }
-    if (result.failed === true) {
-      // The root listing failed, so nothing was learned about the tree. Keep
-      // the cached index and the source's scan/baseline fields untouched; a
-      // later retry must start from the same state.
-      this.scanFailed = true;
-      return false;
-    }
-    // Truncation or timeout means the tree was not fully visited; the merge
-    // must not mark unseen entries missing, and the source must not be marked
-    // baseline-complete (it will be retried on the next entry).
-    const partial = result.truncated || result.timedOut === true;
-    if (partial) {
-      this.partial = true;
-    }
-    const now = Date.now();
-    const input: MergeInput = {
-      sourceId: source.id,
-      items: result.entries,
-      scanStart: scanStart,
-      baselineMode: baselineMode,
-      partial: partial
-    };
-    const merged = mergeEntries(this.indexStore.load(source.id).entries, input, now);
-    this.indexStore.save(source.id, merged);
-    const target = current === undefined ? source : current;
-    // lastScanAt advances even for partial scans so a chronically timing-out
-    // source is not rescanned on every page appearance.
-    target.lastScanAt = now;
-    if (!partial && baselineMode) {
-      target.baselineDone = true;
-      // Must be > scanStart or every baseline entry would count as NEW.
-      target.baselineAt = Math.max(now, scanStart + 1);
-    }
-    AppContext.sourceStore.update(target);
-    return true;
+    this.refreshing = true;
+    AppContext.scan.ensureScanned(true).finally(() => {
+      this.refreshing = false;
+    });
   }
 
   private open(entry: RecentEntry): void {
@@ -307,7 +200,7 @@ export struct RecentAddedPage {
   // source is available.
   private cardKey(entry: RecentEntry): string {
     const ready = this.mediaSources.get(entry.sourceId) === undefined ? '0' : '1';
-    return `${entry.key}|${ready}`;
+    return `${entry.key}|${ready}|${this.isDark ? 1 : 0}`;
   }
 
   private async resolveSource(sourceId: string): Promise<MediaSource | undefined> {
@@ -408,6 +301,72 @@ export struct RecentAddedPage {
     this.selected = undefined;
   }
 
+  private isFavoriteEntry(entry: RecentEntry): boolean {
+    return AppContext.favorites.has(entry.sourceId, entry.path);
+  }
+
+  private toggleFavorite(entry: RecentEntry): void {
+    const favorite = AppContext.favorites.toggle({
+      sourceId: entry.sourceId,
+      path: entry.path,
+      name: entry.name,
+      size: entry.size,
+      addedAt: Date.now()
+    });
+    AppContext.favorites.save();
+    AppStorage.setOrCreate('favoritesRefreshToken', Date.now());
+    this.getUIContext().getPromptAction().showToast({
+      message: favorite ? '已加入收藏' : '已取消收藏'
+    });
+  }
+
+  private async openInfo(entry: RecentEntry): Promise<void> {
+    const meta = AppContext.meta.get(entry.sourceId, entry.path, entry.size);
+    this.infoEntry = entry;
+    this.infoContainer = '';
+    this.infoVideoCodec = '';
+    this.infoAudioCodec = '';
+    this.infoWidth = meta !== undefined && meta.width !== undefined ? meta.width : 0;
+    this.infoHeight = meta !== undefined && meta.height !== undefined ? meta.height : 0;
+    const duration = entry.durationMs ?? (meta === undefined ? 0 : meta.durationMs);
+    this.infoBitrate = duration > 0 && entry.size > 0
+      ? `${(entry.size * 8 / (duration / 1000) / 1000000).toFixed(1)} Mbps` : '';
+    this.infoVisible = true;
+    const source = await this.resolveSource(entry.sourceId);
+    if (source === undefined) {
+      return;
+    }
+    try {
+      const decision = await AppContext.compat.check(source, this.toItem(entry));
+      const probe = decision.probe;
+      if (probe !== undefined) {
+        this.infoContainer = probe.container;
+        this.infoVideoCodec = probe.videoCodecs.join(' / ');
+        this.infoAudioCodec = probe.audioCodecs.join(' / ');
+      }
+    } catch (e) {
+      console.warn(`读取视频信息失败: ${(e as Error).message}`);
+    }
+  }
+
+  private copyInfoPath(): void {
+    const entry = this.infoEntry;
+    if (entry === undefined) {
+      return;
+    }
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, entry.path);
+    pasteboard.getSystemPasteboard().setData(data).then(() => {
+      this.getUIContext().getPromptAction().showToast({ message: '路径已复制' });
+    }).catch((err: Error) => {
+      this.getUIContext().getPromptAction().showToast({ message: '复制失败' });
+    });
+  }
+
+  private sourceLabelFor(entry: RecentEntry): string {
+    const source = AppContext.sourceStore.get(entry.sourceId);
+    return source === undefined ? '' : source.label;
+  }
+
   private toItem(entry: RecentEntry): MediaItem {
     return {
       sourceId: entry.sourceId,
@@ -453,7 +412,7 @@ export struct RecentAddedPage {
               source: this.mediaSources.get(entry.sourceId),
               onOpen: () => this.open(entry)
             })
-              .gesture(LongPressGesture().onAction(() => {
+              .priorityGesture(LongPressGesture().onAction(() => {
                 this.selected = entry;
                 this.detailsVisible = true;
                 this.detailsCompat = '';
@@ -507,14 +466,14 @@ export struct RecentAddedPage {
           }
           Blank()
           if (this.scanning) {
-            Text(`扫描中 ${this.scannedCount}`).fontSize(12).fontColor('#888')
+            Text(`扫描中 ${this.scanLabel} ${this.scannedCount}`).fontSize(12).fontColor('#888')
           }
-          Button('刷新').onClick(() => this.scan(true))
+          Button('刷新').onClick(() => this.refreshAll())
         }
         .width('100%')
         .padding(12)
 
-        Refresh({ refreshing: $$this.scanning }) {
+        Refresh({ refreshing: $$this.refreshing }) {
           if (this.entries.length === 0) {
             EmptyState({ title: this.scanning ? '正在扫描…' : '暂无新文件', hint: this.emptyHint() })
           } else {
@@ -534,12 +493,18 @@ export struct RecentAddedPage {
           }
         }
         .onRefreshing(() => {
-          this.scan(true);
+          if (!this.refreshing) {
+            this.refreshing = true;
+            AppContext.scan.ensureScanned(true).finally(() => {
+              this.refreshing = false;
+            });
+          }
         })
         .layoutWeight(1)
         }
         .width('100%')
         .height('100%')
+        .backgroundColor(this.colors().background)
 
         if (this.detailsVisible && this.selected !== undefined) {
           Stack() {
@@ -557,11 +522,28 @@ export struct RecentAddedPage {
             DetailsSheet({
               entry: this.selected,
               compatText: this.detailsCompat,
+              isFavorite: this.isFavoriteEntry(this.selected),
               onPlay: () => {
                 const entry = this.selected;
                 this.detailsVisible = false;
                 if (entry !== undefined) {
                   this.open(entry);
+                }
+              },
+              onInfo: () => {
+                const entry = this.selected;
+                this.detailsVisible = false;
+                if (entry !== undefined) {
+                  this.openInfo(entry).catch((err: Error) => {
+                    console.warn(`打开信息失败: ${err.message}`);
+                  });
+                }
+              },
+              onToggleFavorite: () => {
+                const entry = this.selected;
+                this.detailsVisible = false;
+                if (entry !== undefined) {
+                  this.toggleFavorite(entry);
                 }
               },
               onPickCover: () => {
@@ -611,6 +593,38 @@ export struct RecentAddedPage {
                 }
               },
               onCancel: () => this.cancelPicker()
+            })
+          }
+          .width('100%')
+          .height('100%')
+          .alignContent(Alignment.Center)
+        }
+
+        if (this.infoVisible && this.infoEntry !== undefined) {
+          Stack() {
+            Column()
+              .width('100%').height('100%').backgroundColor('#66000000')
+              .onClick(() => {
+                this.infoVisible = false;
+                this.infoEntry = undefined;
+              })
+            MediaInfoSheet({
+              title: this.infoEntry.name,
+              sourceLabel: this.sourceLabelFor(this.infoEntry),
+              path: this.infoEntry.path,
+              fileSize: this.infoEntry.size,
+              durationMs: this.infoEntry.durationMs ?? 0,
+              videoWidth: this.infoWidth,
+              videoHeight: this.infoHeight,
+              container: this.infoContainer,
+              videoCodec: this.infoVideoCodec,
+              audioCodec: this.infoAudioCodec,
+              bitrate: this.infoBitrate,
+              onCopyPath: () => this.copyInfoPath(),
+              onClose: () => {
+                this.infoVisible = false;
+                this.infoEntry = undefined;
+              }
             })
           }
           .width('100%')

@@ -1,39 +1,126 @@
 import { AtomicJsonFile } from '../../utils/AtomicJsonFile';
 
+export type ThemeMode = 'system' | 'light' | 'dark';
+export type PlayerOrientation = 'auto' | 'landscape' | 'portrait';
+export type BrowseSort = 'name' | 'mtime' | 'size';
+
 export interface AppSettingsData {
   coverFrameSeconds: number;
+  themeMode: ThemeMode;
+  browseSortMode: BrowseSort;
+  browseGridView: boolean;
+  browseOnlyPlayable: boolean;
+  doubleTapSeekMs: number;
+  seekStepMs: number;
+  defaultSpeed: number;
+  rememberSpeed: boolean;
+  autoPlayNext: boolean;
+  autoHideControlsMs: number;
+  playerOrientation: PlayerOrientation;
 }
 
-// User-tunable, app-wide settings persisted to files/settings.json. Only the
-// default (automatic) cover frame is configurable today; manual covers and the
-// picker dialog are unaffected by these values.
+export interface AppSettingsInput {
+  coverFrameSeconds?: number;
+  themeMode?: string;
+  browseSortMode?: string;
+  browseGridView?: boolean;
+  browseOnlyPlayable?: boolean;
+  doubleTapSeekMs?: number;
+  seekStepMs?: number;
+  defaultSpeed?: number;
+  rememberSpeed?: boolean;
+  autoPlayNext?: boolean;
+  autoHideControlsMs?: number;
+  playerOrientation?: string;
+}
+
+// User-tunable, app-wide settings persisted to files/settings.json. Missing
+// fields fall back to defaults so settings written by older builds keep working.
 export class AppSettings {
   static readonly DEFAULT_COVER_FRAME_SECONDS: number = 10;
   static readonly MIN_COVER_FRAME_SECONDS: number = 0;
   static readonly MAX_COVER_FRAME_SECONDS: number = 3600;
+  static readonly DOUBLE_TAP_OPTIONS: number[] = [5000, 10000, 20000, 30000];
+  static readonly SEEK_STEP_OPTIONS: number[] = [5000, 10000, 15000, 30000];
+  static readonly AUTO_HIDE_OPTIONS: number[] = [2000, 4000, 6000, 8000];
+  static readonly MIN_SPEED: number = 0.25;
+  static readonly MAX_SPEED: number = 4;
+  static readonly SPEED_STEP: number = 0.25;
+
   private path: string;
   private data: AppSettingsData;
 
   constructor(path: string) {
     this.path = path;
-    this.data = { coverFrameSeconds: AppSettings.DEFAULT_COVER_FRAME_SECONDS };
+    this.data = AppSettings.normalize(undefined);
+  }
+
+  static normalize(raw: AppSettingsInput | undefined): AppSettingsData {
+    const input: AppSettingsInput = raw === undefined ? {} : raw;
+    return {
+      coverFrameSeconds: AppSettings.intInRange(input.coverFrameSeconds,
+        AppSettings.DEFAULT_COVER_FRAME_SECONDS, AppSettings.MIN_COVER_FRAME_SECONDS,
+        AppSettings.MAX_COVER_FRAME_SECONDS),
+      themeMode: AppSettings.pickTheme(input.themeMode),
+      browseSortMode: AppSettings.pickSort(input.browseSortMode),
+      browseGridView: input.browseGridView === undefined ? true : input.browseGridView,
+      browseOnlyPlayable: input.browseOnlyPlayable === true,
+      doubleTapSeekMs: AppSettings.pickNumber(input.doubleTapSeekMs,
+        AppSettings.DOUBLE_TAP_OPTIONS, 10000),
+      seekStepMs: AppSettings.pickNumber(input.seekStepMs, AppSettings.SEEK_STEP_OPTIONS, 10000),
+      defaultSpeed: AppSettings.pickSpeed(input.defaultSpeed),
+      rememberSpeed: input.rememberSpeed === true,
+      autoPlayNext: input.autoPlayNext === undefined ? true : input.autoPlayNext,
+      autoHideControlsMs: AppSettings.pickNumber(input.autoHideControlsMs,
+        AppSettings.AUTO_HIDE_OPTIONS, 3000),
+      playerOrientation: AppSettings.pickOrientation(input.playerOrientation)
+    };
+  }
+
+  private static intInRange(value: number | undefined, fallback: number, min: number,
+    max: number): number {
+    if (value === undefined || !Number.isFinite(value)) {
+      return fallback;
+    }
+    const n = Math.floor(value);
+    return n < min || n > max ? fallback : n;
+  }
+
+  private static pickTheme(value: string | undefined): ThemeMode {
+    return value === 'light' || value === 'dark' ? value : 'system';
+  }
+
+  private static pickSort(value: string | undefined): BrowseSort {
+    return value === 'mtime' || value === 'size' ? value : 'name';
+  }
+
+  private static pickOrientation(value: string | undefined): PlayerOrientation {
+    return value === 'landscape' || value === 'portrait' ? value : 'auto';
+  }
+
+  private static pickNumber(value: number | undefined, options: number[], fallback: number): number {
+    if (value === undefined) {
+      return fallback;
+    }
+    return options.includes(value) ? value : fallback;
+  }
+
+  private static pickSpeed(value: number | undefined): number {
+    if (value === undefined || !Number.isFinite(value) || value < AppSettings.MIN_SPEED ||
+      value > AppSettings.MAX_SPEED) {
+      return 1;
+    }
+    return Math.round(value / AppSettings.SPEED_STEP) * AppSettings.SPEED_STEP;
   }
 
   load(): void {
-    const fallback: AppSettingsData = { coverFrameSeconds: AppSettings.DEFAULT_COVER_FRAME_SECONDS };
-    let seconds: number = AppSettings.DEFAULT_COVER_FRAME_SECONDS;
+    let raw: AppSettingsInput = {};
     try {
-      const raw = AtomicJsonFile.read<AppSettingsData>(this.path, fallback);
-      const value = raw.coverFrameSeconds;
-      if (Number.isFinite(value) && value >= AppSettings.MIN_COVER_FRAME_SECONDS &&
-        value <= AppSettings.MAX_COVER_FRAME_SECONDS) {
-        seconds = Math.floor(value);
-      }
+      raw = AtomicJsonFile.read<AppSettingsInput>(this.path, {});
     } catch (e) {
-      // A malformed file (null root, wrong shape) falls back to the default.
-      seconds = AppSettings.DEFAULT_COVER_FRAME_SECONDS;
+      raw = {};
     }
-    this.data = { coverFrameSeconds: seconds };
+    this.data = AppSettings.normalize(raw);
   }
 
   save(): void {
@@ -49,6 +136,96 @@ export class AppSettings {
   }
 
   setCoverFrameSeconds(seconds: number): void {
-    this.data.coverFrameSeconds = seconds;
+    this.data.coverFrameSeconds = AppSettings.intInRange(seconds,
+      AppSettings.DEFAULT_COVER_FRAME_SECONDS, AppSettings.MIN_COVER_FRAME_SECONDS,
+      AppSettings.MAX_COVER_FRAME_SECONDS);
+  }
+
+  getThemeMode(): ThemeMode {
+    return this.data.themeMode;
+  }
+
+  setThemeMode(mode: ThemeMode): void {
+    this.data.themeMode = mode;
+  }
+
+  getBrowseSortMode(): BrowseSort {
+    return this.data.browseSortMode;
+  }
+
+  setBrowseSortMode(mode: BrowseSort): void {
+    this.data.browseSortMode = mode;
+  }
+
+  getBrowseGridView(): boolean {
+    return this.data.browseGridView;
+  }
+
+  setBrowseGridView(grid: boolean): void {
+    this.data.browseGridView = grid;
+  }
+
+  getBrowseOnlyPlayable(): boolean {
+    return this.data.browseOnlyPlayable;
+  }
+
+  setBrowseOnlyPlayable(onlyPlayable: boolean): void {
+    this.data.browseOnlyPlayable = onlyPlayable;
+  }
+
+  getDoubleTapSeekMs(): number {
+    return this.data.doubleTapSeekMs;
+  }
+
+  setDoubleTapSeekMs(ms: number): void {
+    this.data.doubleTapSeekMs = AppSettings.pickNumber(ms, AppSettings.DOUBLE_TAP_OPTIONS, 10000);
+  }
+
+  getSeekStepMs(): number {
+    return this.data.seekStepMs;
+  }
+
+  setSeekStepMs(ms: number): void {
+    this.data.seekStepMs = AppSettings.pickNumber(ms, AppSettings.SEEK_STEP_OPTIONS, 10000);
+  }
+
+  getDefaultSpeed(): number {
+    return this.data.defaultSpeed;
+  }
+
+  setDefaultSpeed(speed: number): void {
+    this.data.defaultSpeed = AppSettings.pickSpeed(speed);
+  }
+
+  getRememberSpeed(): boolean {
+    return this.data.rememberSpeed;
+  }
+
+  setRememberSpeed(remember: boolean): void {
+    this.data.rememberSpeed = remember;
+  }
+
+  getAutoPlayNext(): boolean {
+    return this.data.autoPlayNext;
+  }
+
+  setAutoPlayNext(autoPlayNext: boolean): void {
+    this.data.autoPlayNext = autoPlayNext;
+  }
+
+  getAutoHideControlsMs(): number {
+    return this.data.autoHideControlsMs;
+  }
+
+  setAutoHideControlsMs(ms: number): void {
+    this.data.autoHideControlsMs = AppSettings.pickNumber(ms, AppSettings.AUTO_HIDE_OPTIONS, 3000);
+  }
+
+  getPlayerOrientation(): PlayerOrientation {
+    return this.data.playerOrientation;
+  }
+
+  setPlayerOrientation(orientation: PlayerOrientation): void {
+    this.data.playerOrientation = orientation;
   }
 }

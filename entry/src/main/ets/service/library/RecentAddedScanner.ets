@@ -9,9 +9,22 @@ export const EXCLUDED_DIRS: string[] = [
 
 export class ScanToken {
   cancelled: boolean = false;
+  private pauseFlag: boolean = false;
 
   cancel(): void {
     this.cancelled = true;
+  }
+
+  pause(): void {
+    this.pauseFlag = true;
+  }
+
+  resume(): void {
+    this.pauseFlag = false;
+  }
+
+  get paused(): boolean {
+    return this.pauseFlag;
   }
 }
 
@@ -29,6 +42,11 @@ export async function scanAll(source: ScanSource, token: ScanToken, onProgress: 
   let rootFailed = false;
   const deadline = Date.now() + Limits.SCAN_TIMEOUT_MS;
   while (queue.length > 0) {
+    // Playback takes priority on slow SMB links; wait between directories
+    // instead of cancelling so the scan resumes where it left off.
+    while (token.paused && !token.cancelled) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 250));
+    }
     if (token.cancelled) {
       break;
     }

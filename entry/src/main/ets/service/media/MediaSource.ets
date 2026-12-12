@@ -17,6 +17,9 @@ export interface PlaybackTarget {
 export interface MediaSource {
   list(path: string): Promise<MediaItem[]>;
   stat(path: string): Promise<MediaItem>;
+  canWrite(): boolean;
+  remove(path: string): Promise<void>;
+  rename(path: string, newName: string): Promise<void>;
   openForPlayback(path: string): Promise<PlaybackTarget>;
   releasePlayback(target: PlaybackTarget): Promise<void>;
   openForFrame(path: string): Promise<PlaybackTarget>;

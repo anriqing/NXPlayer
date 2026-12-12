@@ -1,7 +1,7 @@
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { MediaSource, PlaybackTarget } from '../media/MediaSource';
-import { FrameExtractor } from '../media/FrameExtractor';
+import { FrameExtractor, MediaProbe } from '../media/FrameExtractor';
 import { MediaItem } from '../../model/Types';
 import { Limits, Paths } from '../../common/Constants';
 import { sha1Hex } from '../../utils/Hash';
@@ -18,6 +18,13 @@ interface CachedThumb {
   path: string;
   size: number;
   mtime: number;
+}
+
+export type ThumbReady = (uri: string, meta?: MediaProbe) => void;
+
+interface ThumbResult {
+  uri: string;
+  meta: MediaProbe;
 }
 
 // Shared between generate() and its timeout-bounded step so a frame that only
@@ -38,9 +45,14 @@ export class ThumbnailService {
   // hash -> callbacks waiting for that thumbnail. One entry means at most one
   // queued job per unique file, however often a card is re-created by a list
   // toggle or refresh.
-  private pending: Map<string, Array<(path: string) => void>> = new Map();
+  private pending: Map<string, ThumbReady[]> = new Map();
   private running: boolean = false;
   private playerPlaying: boolean = false;
+  // Duration/resolution from the thumbnail probe is handed to this sink so the
+  // library can show metadata without a second decode.
+  private metaSink: ((item: MediaItem, meta: MediaProbe) => void) | undefined = undefined;
+  // Deleted paths must not have a file written back by an in-flight job.
+  private suppressed: Set<string> = new Set();
   // Where the automatic cover frame is taken from, in seconds. Configurable via
   // AppSettings; manual covers and the picker use their own positions.
   private defaultFrameSeconds: number = 10;
@@ -57,6 +69,46 @@ export class ThumbnailService {
   // between jobs while playback is active to avoid stuttering video.
   setPlayerPlaying(value: boolean): void {
     this.playerPlaying = value;
+  }
+
+  setMetaSink(sink: (item: MediaItem, meta: MediaProbe) => void): void {
+    this.metaSink = sink;
+  }
+
+  // Returns a cached thumbnail URI without touching the media source, so list
+  // pages can show covers while offline.
+  async cachedPath(sourceId: string, path: string): Promise<string> {
+    const dir = this.dir();
+    if (dir === '') {
+      return '';
+    }
+    const hash = await sha1Hex(`v3|${sourceId}\u0000${path}`);
+    const file = `${dir}/${hash}.jpg`;
+    try {
+      return fs.accessSync(file) ? fileUri.getUriFromPath(file) : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  // Drops the cached thumbnail for one file. An in-flight job for the same file
+  // is suppressed so it cannot recreate the file after deletion/rename.
+  async remove(sourceId: string, path: string): Promise<void> {
+    const dir = this.dir();
+    if (dir === '') {
+      return;
+    }
+    const hash = await sha1Hex(`v3|${sourceId}\u0000${path}`);
+    this.suppressed.add(hash);
+    this.pending.delete(hash);
+    const file = `${dir}/${hash}.jpg`;
+    try {
+      if (fs.accessSync(file)) {
+        fs.unlinkSync(file);
+      }
+    } catch (e) {
+      // Best effort; LRU cleanup removes leftovers.
+    }
   }
 
   private dir(): string {
@@ -83,13 +135,14 @@ export class ThumbnailService {
     return `${dir}/${name}.jpg`;
   }
 
-  async request(source: MediaSource, item: MediaItem, onReady: (path: string) => void): Promise<void> {
+  async request(source: MediaSource, item: MediaItem, onReady: ThumbReady): Promise<void> {
     const dir = this.dir();
     if (dir === '') {
       return;
     }
     const hash = await sha1Hex(this.keyOf(item));
     const path = `${dir}/${hash}.jpg`;
+    this.suppressed.delete(hash);
     if (fs.accessSync(path)) {
       onReady(fileUri.getUriFromPath(path));
       return;
@@ -121,14 +174,14 @@ export class ThumbnailService {
         if (this.playerPlaying) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 200));
         }
-        let uri = '';
+        let result: ThumbResult = { uri: '', meta: { durationMs: 0, width: 0, height: 0 } };
         try {
-          uri = await this.generate(job);
+          result = await this.generate(job);
         } catch (e) {
           // One bad file must not stall the queue; the next card still loads.
           console.warn(`生成缩略图失败: ${(e as Error).message}`);
         }
-        this.resolve(job.hash, uri);
+        this.resolve(job.hash, result.uri, result.meta);
       }
       await this.enforceCacheCap();
     } finally {
@@ -145,7 +198,7 @@ export class ThumbnailService {
 
   // Fans the result out to every card waiting on this file and forgets the
   // key. On failure uri is empty, so cards simply keep their placeholder.
-  private resolve(hash: string, uri: string): void {
+  private resolve(hash: string, uri: string, meta: MediaProbe): void {
     const waiting = this.pending.get(hash);
     if (waiting === undefined) {
       return;
@@ -153,7 +206,7 @@ export class ThumbnailService {
     this.pending.delete(hash);
     for (const callback of waiting) {
       try {
-        callback(uri);
+        callback(uri, meta);
       } catch (e) {
         console.warn(`缩略图回调失败: ${(e as Error).message}`);
       }
@@ -231,7 +284,7 @@ export class ThumbnailService {
   // On timeout the queue moves on immediately; the native call may still be in
   // flight, so the target release stays in finally and a late pixel map is
   // released by keep() rather than leaking.
-  private async generate(job: QueueItem): Promise<string> {
+  private async generate(job: QueueItem): Promise<ThumbResult> {
     const target = await job.source.openForFrame(job.item.path);
     const state: JobState = { pixelMap: undefined, closed: false };
     try {
@@ -268,19 +321,25 @@ export class ThumbnailService {
   }
 
   private async generateStep(job: QueueItem, target: PlaybackTarget,
-    state: JobState): Promise<string> {
+    state: JobState): Promise<ThumbResult> {
     // A slow or unreadable header only costs the configured frame position: on
     // failure duration stays 0 so extraction falls back to the default second,
     // then to 0/1s. The job itself keeps going.
-    let duration = 0;
+    let probe: MediaProbe = { durationMs: 0, width: 0, height: 0 };
     try {
-      duration = await FrameExtractor.duration(target);
+      probe = await FrameExtractor.probe(target);
     } catch (e) {
-      console.warn(`读取时长失败，按默认时间取帧: ${(e as Error).message}`);
+      console.warn(`读取元数据失败，按默认时间取帧: ${(e as Error).message}`);
     }
-    const position = this.defaultPosition(duration);
-    const pm = await this.extractWithFallback(target, position, duration);
+    const position = this.defaultPosition(probe.durationMs);
+    const pm = await this.extractWithFallback(target, position, probe.durationMs);
     this.keep(state, pm);
+    if (this.suppressed.has(job.hash)) {
+      return { uri: '', meta: probe };
+    }
+    if (probe.durationMs > 0 && this.metaSink !== undefined) {
+      this.metaSink(job.item, probe);
+    }
     const packer = image.createImagePacker();
     try {
       const data = await packer.packing(pm, { format: 'image/jpeg', quality: 80 });
@@ -309,7 +368,7 @@ export class ThumbnailService {
         }
       }
       fs.renameSync(tmp, path);
-      return fileUri.getUriFromPath(path);
+      return { uri: fileUri.getUriFromPath(path), meta: probe };
     } finally {
       packer.release();
     }

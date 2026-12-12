@@ -85,6 +85,22 @@ export class Libsmb2Adapter implements SmbClient {
     };
   }
 
+  async remove(path: string): Promise<void> {
+    await this.requireClient().unlink(this.full(path));
+  }
+
+  async rename(path: string, newName: string): Promise<void> {
+    const name = newName.trim();
+    if (name === '' || name === '.' || name === '..' ||
+      name.includes('/') || name.includes('\\')) {
+      throw new Error('文件名无效');
+    }
+    const slash = path.lastIndexOf('/');
+    const parent = slash >= 0 ? path.substring(0, slash) : '';
+    const newPath = parent === '' ? name : `${parent}/${name}`;
+    await this.requireClient().rename(this.full(path), this.full(newPath));
+  }
+
   // Random-access reads are intentionally unsupported here. libsmb2-ohos 0.2.0
   // can only read a whole file into memory, which is unsuitable for streaming.
   async open(_path: string): Promise<number> {

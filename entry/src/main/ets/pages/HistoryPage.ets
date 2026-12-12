@@ -2,33 +2,41 @@ import { HistoryEntry } from '../model/Types';
 import { AppContext } from '../common/AppContext';
 import { Routes, PlayerParams } from '../common/NavigationRoutes';
 import { EmptyState } from '../components/EmptyState';
+import { LibraryRow } from '../components/LibraryRow';
 import { QueueItem } from '../service/play/PlaybackQueue';
 import { FileType } from '../utils/FileType';
-import { TimeFormat } from '../utils/TimeFormat';
+import { ratioOf, isFinished, remainingLabel } from '../utils/WatchProgress';
+import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
 
-// Same optional extension SourcesPage uses; the installed SDK's ClickEvent type
-// does not declare stopPropagation, so guard the call. hitTestBehavior(Block)
-// on the delete button is the portable mechanism that keeps the row click from
-// firing when the button is tapped.
-interface ClickEventWithPropagation extends ClickEvent {
-  stopPropagation?: () => void;
-}
-
-// Cross-source playback history. Rows are read straight from the in-memory
-// HistoryStore (persisted alongside progress by PlayerPage), newest first. Tapping
-// a row re-enters the player with the same sourceId+path; the existing resume
-// logic picks the position back up automatically.
+// Cross-source playback history. Rows are read from HistoryStore and show the
+// cached thumbnail/cover plus resume progress without opening any media source.
 @Component
 export struct HistoryPage {
   @Consume('pathStack') pathStack: NavPathStack;
   @State entries: HistoryEntry[] = [];
+  @StorageProp('historyRefreshToken') @Watch('onHistoryChanged') historyToken: number = 0;
+  @StorageProp('coverRefreshToken') @Watch('onHistoryChanged') coverToken: number = 0;
+  @StorageProp('isDark') isDark: boolean = false;
+
+  private colors(): ThemeColors {
+    return AppTheme.colors(this.isDark);
+  }
 
   aboutToAppear(): void {
     this.reload();
   }
 
+  onHistoryChanged(): void {
+    this.reload();
+  }
+
   private reload(): void {
     this.entries = AppContext.historyStore.list();
+  }
+
+  private sourceLabel(sourceId: string): string {
+    const source = AppContext.sourceStore.get(sourceId);
+    return source === undefined ? '' : source.label;
   }
 
   private open(entry: HistoryEntry): void {
@@ -59,9 +67,22 @@ export struct HistoryPage {
     this.pathStack.pushPath({ name: Routes.PLAYER, param: params });
   }
 
-  // Delete the row and persist immediately so a restart cannot resurrect it.
   private removeEntry(entry: HistoryEntry): void {
     AppContext.historyStore.remove(entry.sourceId, entry.path);
+    AppContext.historyStore.save();
+    this.reload();
+  }
+
+  private async clearAll(): Promise<void> {
+    const result = await this.getUIContext().getPromptAction().showDialog({
+      title: '清空播放历史',
+      message: '将清空列表，但不会删除文件或续播位置。',
+      buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: '#CC3333' }]
+    });
+    if (result.index !== 1) {
+      return;
+    }
+    AppContext.historyStore.clear();
     AppContext.historyStore.save();
     this.reload();
   }
@@ -79,12 +100,11 @@ export struct HistoryPage {
       `${this.pad2(d.getHours())}:${this.pad2(d.getMinutes())}`;
   }
 
-  private progressText(entry: HistoryEntry): string {
-    return `已看 ${TimeFormat.duration(entry.positionMs)} / ${TimeFormat.duration(entry.durationMs)}`;
-  }
-
-  private rowKey(entry: HistoryEntry): string {
-    return `${entry.sourceId}${String.fromCharCode(0)}${entry.path}`;
+  private progressLabel(entry: HistoryEntry): string {
+    const state = isFinished(entry.positionMs, entry.durationMs)
+      ? '已看完' : remainingLabel(entry.positionMs, entry.durationMs);
+    const when = this.formatUpdated(entry.updatedAt);
+    return when === '' ? state : `${state} · ${when}`;
   }
 
   build() {
@@ -92,8 +112,15 @@ export struct HistoryPage {
       Column() {
         Row({ space: 8 }) {
           Button('←').onClick(() => this.pathStack.pop())
-          Text('播放历史').fontSize(20).fontWeight(FontWeight.Bold).layoutWeight(1)
-          Button('刷新').onClick(() => this.reload())
+          Text('播放历史').fontSize(20).fontWeight(FontWeight.Bold)
+            .fontColor(this.colors().textPrimary).layoutWeight(1)
+          Button('清空').fontSize(12)
+            .onClick(() => {
+              this.clearAll().catch((err: Error) => {
+                console.warn(`清空历史失败: ${err.message}`);
+              });
+            })
+          Button('刷新').fontSize(12).onClick(() => this.reload())
         }
         .width('100%')
         .padding(12)
@@ -104,42 +131,19 @@ export struct HistoryPage {
           List({ space: 8 }) {
             ForEach(this.entries, (entry: HistoryEntry) => {
               ListItem() {
-                Row({ space: 12 }) {
-                  Column({ space: 4 }) {
-                    Text(entry.name)
-                      .fontSize(16)
-                      .maxLines(2)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text(entry.path)
-                      .fontSize(11)
-                      .fontColor('#888')
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text(this.progressText(entry)).fontSize(12).fontColor('#666')
-                    Text(this.formatUpdated(entry.updatedAt)).fontSize(11).fontColor('#aaa')
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-
-                  Button('删除')
-                    .fontSize(12)
-                    .height(28)
-                    .backgroundColor('#f2f2f2')
-                    .fontColor('#c33')
-                    .hitTestBehavior(HitTestMode.Block)
-                    .onClick((event: ClickEvent) => {
-                      const ev = event as ClickEventWithPropagation;
-                      if (ev.stopPropagation !== undefined) {
-                        ev.stopPropagation();
-                      }
-                      this.removeEntry(entry);
-                    })
-                }
-                .width('100%')
-                .padding(12)
+                LibraryRow({
+                  sourceId: entry.sourceId,
+                  path: entry.path,
+                  name: entry.name,
+                  sourceLabel: this.sourceLabel(entry.sourceId),
+                  progressRatio: ratioOf(entry.positionMs, entry.durationMs),
+                  progressLabel: this.progressLabel(entry),
+                  onOpen: () => this.open(entry),
+                  onRemove: () => this.removeEntry(entry)
+                })
               }
-              .onClick(() => this.open(entry))
-            }, (entry: HistoryEntry) => this.rowKey(entry))
+            }, (entry: HistoryEntry) =>
+              `${entry.sourceId}|${entry.path}|${this.isDark ? 1 : 0}`)
           }
           .layoutWeight(1)
           .width('100%')
@@ -148,9 +152,8 @@ export struct HistoryPage {
       }
       .width('100%')
       .height('100%')
+      .backgroundColor(this.colors().background)
     }
-    // Coming back from the player leaves this page mounted; reload so the new
-    // position/updatedAt is reflected without a manual refresh.
     .onShown(() => this.reload())
     .hideTitleBar(true)
   }

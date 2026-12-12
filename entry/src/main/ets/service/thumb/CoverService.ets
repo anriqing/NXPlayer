@@ -139,6 +139,39 @@ export class CoverService {
     }
   }
 
+  // Moves a custom cover to a renamed key, keeping the JPEG bytes and the
+  // selected frame time. Used when a library file is renamed in place.
+  async moveKey(oldKey: string, newKey: string): Promise<void> {
+    if (oldKey === newKey) {
+      return;
+    }
+    const meta = this.data.get(oldKey);
+    if (meta === undefined) {
+      return;
+    }
+    let coverPath = meta.coverPath;
+    const dir = this.dir();
+    try {
+      if (fs.accessSync(meta.coverPath)) {
+        const name = await sha1Hex(newKey);
+        coverPath = `${dir}/${name}-${meta.updatedAt}.jpg`;
+        fs.renameSync(meta.coverPath, coverPath);
+      }
+    } catch (e) {
+      // Keep the old path if the move fails; the index still points at a valid
+      // (or missing) cover and the UI falls back to the thumbnail.
+      coverPath = meta.coverPath;
+    }
+    this.data.delete(oldKey);
+    this.data.set(newKey, {
+      coverPath: coverPath,
+      coverTimeMs: meta.coverTimeMs,
+      origin: meta.origin,
+      updatedAt: meta.updatedAt
+    });
+    this.save();
+  }
+
   // Removes every cover belonging to a source (keys are "<sourceId><NUL><path>").
   // Called when the source is deleted so its JPEGs and index entries do not
   // linger on disk.

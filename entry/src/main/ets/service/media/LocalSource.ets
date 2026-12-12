@@ -79,6 +79,26 @@ export class LocalSource implements MediaSource {
     };
   }
 
+  canWrite(): boolean {
+    return true;
+  }
+
+  async remove(path: string): Promise<void> {
+    fs.unlinkSync(this.uriOf(path));
+  }
+
+  async rename(path: string, newName: string): Promise<void> {
+    const name = newName.trim();
+    if (name === '' || name === '.' || name === '..' ||
+      name.includes('/') || name.includes('\\')) {
+      throw new Error('文件名无效');
+    }
+    const slash = path.lastIndexOf('/');
+    const parent = slash >= 0 ? path.substring(0, slash) : '';
+    const newPath = parent === '' ? name : `${parent}/${name}`;
+    fs.renameSync(this.uriOf(path), this.uriOf(newPath));
+  }
+
   async openForPlayback(path: string): Promise<PlaybackTarget> {
     const fd = fs.openSync(this.uriOf(path), fs.OpenMode.READ_ONLY).fd;
     this.openFds.set(path, fd);

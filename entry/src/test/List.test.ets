@@ -15,6 +15,15 @@ import previewPlanTest from './PreviewPlan.test';
 import mediaSortTest from './MediaSort.test';
 import searchMatchTest from './SearchMatch.test';
 import playbackQueueTest from './PlaybackQueue.test';
+import appSettingsTest from './AppSettings.test';
+import mediaKeysTest from './MediaKeys.test';
+import watchProgressTest from './WatchProgress.test';
+import mediaMetaStoreTest from './MediaMetaStore.test';
+import favoritesStoreTest from './FavoritesStore.test';
+import playbackPrefsStoreTest from './PlaybackPrefsStore.test';
+import queueStoreTest from './QueueStore.test';
+import scanPolicyTest from './ScanPolicy.test';
+import themeResolveTest from './ThemeResolve.test';
 
 export default function testsuite() {
   smokeTest();
@@ -34,4 +43,13 @@ export default function testsuite() {
   mediaSortTest();
   searchMatchTest();
   playbackQueueTest();
+  appSettingsTest();
+  mediaKeysTest();
+  watchProgressTest();
+  mediaMetaStoreTest();
+  favoritesStoreTest();
+  playbackPrefsStoreTest();
+  queueStoreTest();
+  scanPolicyTest();
+  themeResolveTest();
 }

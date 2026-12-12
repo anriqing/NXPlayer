@@ -12,7 +12,13 @@ import { CoverService } from '../service/thumb/CoverService';
 import { PreviewStripService } from '../service/thumb/PreviewStripService';
 import { ProgressStore } from '../service/play/ProgressStore';
 import { HistoryStore } from '../service/play/HistoryStore';
-import { PlaybackQueue } from '../service/play/PlaybackQueue';
+import { PlaybackQueue, QueueSnapshot } from '../service/play/PlaybackQueue';
+import { QueueStore } from '../service/play/QueueStore';
+import { PlaybackPrefsStore } from '../service/play/PlaybackPrefsStore';
+import { MediaMetaStore } from '../service/library/MediaMetaStore';
+import { FavoritesStore } from '../service/library/FavoritesStore';
+import { ScanCoordinator } from '../service/library/ScanCoordinator';
+import { LibraryMutations } from '../service/library/LibraryMutations';
 import { CompatService } from '../service/compat/CompatService';
 import { SearchService } from '../service/library/SearchService';
 import { Paths } from './Constants';
@@ -38,6 +44,25 @@ export class AppContext {
   static compat: CompatService = new CompatService();
   static search: SearchService = new SearchService();
   static queue: PlaybackQueue = new PlaybackQueue();
+  static queueStore: QueueStore = new QueueStore('');
+  static meta: MediaMetaStore = new MediaMetaStore('');
+  static favorites: FavoritesStore = new FavoritesStore('');
+  static playbackPrefs: PlaybackPrefsStore = new PlaybackPrefsStore('');
+  static scan: ScanCoordinator = new ScanCoordinator(new SourceStore(''), new CredentialStore(),
+    new RecentIndexStore(''), new LocalHttpServer());
+  static mutations: LibraryMutations = new LibraryMutations();
+  private static metaSaveTimer: number = -1;
+
+  // Thumbnail probes arrive in bursts; coalesce their metadata writes.
+  static scheduleMetaSave(): void {
+    if (AppContext.metaSaveTimer >= 0) {
+      clearTimeout(AppContext.metaSaveTimer);
+    }
+    AppContext.metaSaveTimer = setTimeout(() => {
+      AppContext.metaSaveTimer = -1;
+      AppContext.meta.save();
+    }, 2000);
+  }
 
   static init(context: common.UIAbilityContext): void {
     AppContext.ctx = context;
@@ -63,9 +88,36 @@ export class AppContext {
     AppContext.progressStore.load();
     AppContext.historyStore = new HistoryStore(`${files}/history.json`);
     AppContext.historyStore.load();
+    AppContext.meta = new MediaMetaStore(`${files}/media-meta.json`);
+    AppContext.meta.load();
+    AppContext.favorites = new FavoritesStore(`${files}/favorites.json`);
+    AppContext.favorites.load();
+    AppContext.playbackPrefs = new PlaybackPrefsStore(`${files}/playback-prefs.json`);
+    AppContext.playbackPrefs.load();
+    AppContext.queueStore = new QueueStore(`${files}/queue.json`);
+    const savedQueue = AppContext.queueStore.load();
+    const validItems = savedQueue.items.filter((item) =>
+      AppContext.sourceStore.get(item.sourceId) !== undefined);
+    const restored: QueueSnapshot = {
+      items: validItems,
+      index: validItems.length === 0 ? -1 : Math.min(savedQueue.index, validItems.length - 1)
+    };
+    AppContext.queue.restore(restored);
+    AppContext.queue.setChangeListener(() => {
+      AppContext.queueStore.save(AppContext.queue.snapshot());
+    });
     AppContext.thumb = new ThumbnailService();
     AppContext.thumb.configure(context.cacheDir);
     AppContext.thumb.setDefaultFrameSeconds(AppContext.settings.getCoverFrameSeconds());
+    AppContext.thumb.setMetaSink((item, meta) => {
+      AppContext.meta.put(item.sourceId, item.path, item.size, {
+        durationMs: meta.durationMs,
+        width: meta.width > 0 ? meta.width : undefined,
+        height: meta.height > 0 ? meta.height : undefined,
+        updatedAt: Date.now()
+      });
+      AppContext.scheduleMetaSave();
+    });
     AppContext.cover = new CoverService();
     AppContext.cover.configure(files);
     AppContext.cover.load();
@@ -75,6 +127,15 @@ export class AppContext {
     AppContext.compat.configure(`${files}/compat.json`);
     AppContext.search = new SearchService();
     AppContext.search.configure(AppContext.recentIndex);
-    AppContext.queue = new PlaybackQueue();
+    AppContext.scan = new ScanCoordinator(AppContext.sourceStore, AppContext.credentials,
+      AppContext.recentIndex, AppContext.httpServer);
+    AppContext.mutations = new LibraryMutations();
+    AppContext.mutations.configure(AppContext.historyStore, AppContext.progressStore,
+      AppContext.favorites, AppContext.queue, AppContext.recentIndex, AppContext.libraryStore,
+      AppContext.cover, AppContext.thumb, AppContext.meta, AppContext.sourceStore,
+      AppContext.credentials, AppContext.playbackPrefs,
+      () => {
+        AppStorage.setOrCreate('sourcesRefreshToken', Date.now());
+      });
   }
 }

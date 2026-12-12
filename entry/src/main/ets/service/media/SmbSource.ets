@@ -69,6 +69,18 @@ export class SmbSource implements MediaSource {
     return this.toItem(await this.client.stat(path));
   }
 
+  canWrite(): boolean {
+    return true;
+  }
+
+  async remove(path: string): Promise<void> {
+    await this.client.remove(path);
+  }
+
+  async rename(path: string, newName: string): Promise<void> {
+    await this.client.rename(path, newName);
+  }
+
   private async openStream(path: string): Promise<PlaybackTarget> {
     const st = await this.client.stat(path);
     await this.server.ensureStarted();

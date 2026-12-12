@@ -1,8 +1,11 @@
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import {
+  AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want
+} from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { AppContext } from '../common/AppContext';
+import { ThemeService } from '../service/theme/ThemeService';
 
 const DOMAIN = 0x0000;
 
@@ -22,7 +25,15 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     AppContext.init(this.context);
+    ThemeService.apply(this.context, AppContext.settings.getThemeMode(),
+      ThemeService.systemDark(this.context));
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
+  }
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    // Never call setColorMode here: it would re-enter this callback and loop.
+    const systemDark = newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    ThemeService.refresh(AppContext.settings.getThemeMode(), systemDark);
   }
 
   onDestroy(): void {
@@ -32,6 +43,11 @@ export default class EntryAbility extends UIAbility {
   onWindowStageCreate(windowStage: window.WindowStage): void {
     // Main window is created, set main page for this ability
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageCreate');
+
+    // Publish the theme before the first page builds so its initial render
+    // already uses the right palette.
+    ThemeService.apply(this.context, AppContext.settings.getThemeMode(),
+      ThemeService.systemDark(this.context));
 
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
@@ -80,6 +96,11 @@ export default class EntryAbility extends UIAbility {
   onForeground(): void {
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
+    // Refresh the library indexes on every return to the app; the coordinator
+    // throttles per-source work and pauses while playback is active.
+    AppContext.scan.ensureScanned(false);
+    ThemeService.apply(this.context, AppContext.settings.getThemeMode(),
+      ThemeService.systemDark(this.context));
   }
 
   onBackground(): void {

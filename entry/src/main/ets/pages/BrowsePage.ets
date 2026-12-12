@@ -1,4 +1,4 @@
-import { Source, MediaItem } from '../model/Types';
+import { Source, MediaItem, HistoryEntry } from '../model/Types';
 import { AppContext } from '../common/AppContext';
 import { Routes, BrowseParams, PlayerParams } from '../common/NavigationRoutes';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
@@ -8,9 +8,18 @@ import { SmbCredential } from '../service/smb/SmbClient';
 import { isEntryNew } from '../service/library/RecentAddedIndex';
 import { VideoCard } from '../components/VideoCard';
 import { EmptyState } from '../components/EmptyState';
+import { FileActionsSheet } from '../components/FileActionsSheet';
+import { RenameDialog } from '../components/RenameDialog';
+import { MediaInfoSheet } from '../components/MediaInfoSheet';
 import { SortMode, filterMediaItems, sortMediaItems } from '../utils/MediaSort';
 import { QueueItem } from '../service/play/PlaybackQueue';
 import { FileType } from '../utils/FileType';
+import { mediaKey } from '../common/MediaKeys';
+import { ratioOf, isFinished, remainingLabel } from '../utils/WatchProgress';
+import { pasteboard } from '@kit.BasicServicesKit';
+import { common } from '@kit.AbilityKit';
+import { systemShare } from '@kit.ShareKit';
+import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
 
 @Component
 export struct BrowsePage {
@@ -30,12 +39,45 @@ export struct BrowsePage {
   @State display: MediaItem[] = [];
   @State sortMode: SortMode = 'name';
   @State onlyPlayable: boolean = false;
+  @State selecting: boolean = false;
+  @State selected: string[] = [];
+  @State actionsItem: MediaItem | undefined = undefined;
+  @State renameItem: MediaItem | undefined = undefined;
+  @State renameVisible: boolean = false;
+  @State infoItem: MediaItem | undefined = undefined;
+  @State infoContainer: string = '';
+  @State infoVideoCodec: string = '';
+  @State infoAudioCodec: string = '';
+  @State infoWidth: number = 0;
+  @State infoHeight: number = 0;
   @StorageProp('windowWidthVp') windowWidth: number = 360;
+  @StorageLink('libraryRefreshToken') @Watch('onLibraryChanged') libraryToken: number = 0;
+  @StorageProp('historyRefreshToken') @Watch('onHistoryChanged') historyToken: number = 0;
+  @StorageProp('isDark') isDark: boolean = false;
 
   private source: MediaSource | undefined = undefined;
 
+  private colors(): ThemeColors {
+    return AppTheme.colors(this.isDark);
+  }
+  private progressByKey: Map<string, HistoryEntry> = new Map();
+
   async aboutToAppear(): Promise<void> {
+    this.sortMode = AppContext.settings.getBrowseSortMode();
+    this.grid = AppContext.settings.getBrowseGridView();
+    this.onlyPlayable = AppContext.settings.getBrowseOnlyPlayable();
     await this.reload();
+  }
+
+  onLibraryChanged(): void {
+    this.reload().catch((err: Error) => {
+      console.warn(`库变更后刷新失败: ${err.message}`);
+    });
+  }
+
+  onHistoryChanged(): void {
+    this.rebuildProgress();
+    this.display = this.display.slice();
   }
 
   // 1 column below 600vp, 2 through 840vp, 3 through 1200vp, 5 above (tablets
@@ -108,6 +150,8 @@ export struct BrowsePage {
     try {
       const mediaSource = await this.ensureSource(source);
       this.items = await AppContext.libraryStore.list(mediaSource, source.id, this.params.path);
+      this.fillDurations();
+      this.rebuildProgress();
       this.rebuildDisplay();
       this.loadNewPaths(source);
       this.clearSourceError();
@@ -193,6 +237,72 @@ export struct BrowsePage {
     this.display = sortMediaItems(filterMediaItems(this.items, this.onlyPlayable), this.sortMode);
   }
 
+  private fillDurations(): void {
+    for (const item of this.items) {
+      if (item.isDir) {
+        continue;
+      }
+      const meta = AppContext.meta.get(item.sourceId, item.path, item.size);
+      if (meta !== undefined && meta.durationMs > 0) {
+        item.durationMs = meta.durationMs;
+      }
+    }
+  }
+
+  private rebuildProgress(): void {
+    this.progressByKey.clear();
+    for (const entry of AppContext.historyStore.list()) {
+      this.progressByKey.set(mediaKey(entry.sourceId, entry.path), entry);
+    }
+  }
+
+  private progressOf(item: MediaItem): HistoryEntry | undefined {
+    return this.progressByKey.get(mediaKey(item.sourceId, item.path));
+  }
+
+  private progressRatioOf(item: MediaItem): number {
+    const entry = this.progressOf(item);
+    return entry === undefined ? 0 : ratioOf(entry.positionMs, entry.durationMs);
+  }
+
+  private progressLabelOf(item: MediaItem): string {
+    const entry = this.progressOf(item);
+    if (entry === undefined) {
+      return '';
+    }
+    return isFinished(entry.positionMs, entry.durationMs)
+      ? '已看完' : remainingLabel(entry.positionMs, entry.durationMs);
+  }
+
+  private isSelected(item: MediaItem): boolean {
+    return this.selected.includes(mediaKey(item.sourceId, item.path));
+  }
+
+  private toggleSelected(item: MediaItem): void {
+    const key = mediaKey(item.sourceId, item.path);
+    if (this.selected.includes(key)) {
+      this.selected = this.selected.filter((k: string) => k !== key);
+    } else {
+      this.selected = this.selected.concat([key]);
+    }
+  }
+
+  private exitSelecting(): void {
+    this.selecting = false;
+    this.selected = [];
+  }
+
+  private selectedItems(): MediaItem[] {
+    return this.items.filter((item: MediaItem) =>
+      !item.isDir && this.selected.includes(mediaKey(item.sourceId, item.path)));
+  }
+
+  private selectAll(): void {
+    this.selected = this.display
+      .filter((item: MediaItem) => !item.isDir)
+      .map((item: MediaItem) => mediaKey(item.sourceId, item.path));
+  }
+
   private sortLabel(): string {
     if (this.sortMode === 'mtime') {
       return '时间';
@@ -201,6 +311,12 @@ export struct BrowsePage {
   }
 
   private open(item: MediaItem): void {
+    if (this.selecting) {
+      if (!item.isDir) {
+        this.toggleSelected(item);
+      }
+      return;
+    }
     if (item.isDir) {
       const params: BrowseParams = { sourceId: item.sourceId, path: item.path };
       this.pathStack.pushPath({ name: Routes.BROWSE, param: params });
@@ -209,6 +325,239 @@ export struct BrowsePage {
     this.openVideo(item).catch((err: Error) => {
       this.getUIContext().getPromptAction().showToast({ message: `无法打开：${err.message}` });
     });
+  }
+
+  private openActions(item: MediaItem): void {
+    if (this.selecting) {
+      if (!item.isDir) {
+        this.toggleSelected(item);
+      }
+      return;
+    }
+    if (item.isDir) {
+      return;
+    }
+    this.actionsItem = item;
+  }
+
+  private sourceForItem(item: MediaItem): Promise<MediaSource> {
+    const source = AppContext.sourceStore.get(item.sourceId);
+    if (source === undefined) {
+      return Promise.reject(new Error('来源不存在'));
+    }
+    return this.ensureSource(source);
+  }
+
+  private async deleteItems(items: MediaItem[]): Promise<void> {
+    if (items.length === 0) {
+      return;
+    }
+    const message = items.length === 1
+      ? `删除“${items[0].name}”？此操作不可撤销。`
+      : `删除 ${items.length} 个文件？此操作不可撤销。`;
+    const result = await this.getUIContext().getPromptAction().showDialog({
+      title: '删除文件',
+      message: message,
+      buttons: [{ text: '取消', color: '#666666' }, { text: '删除', color: '#CC3333' }]
+    });
+    if (result.index !== 1) {
+      return;
+    }
+    let ok = 0;
+    let failed = 0;
+    for (const item of items) {
+      try {
+        const source = await this.sourceForItem(item);
+        await source.remove(item.path);
+        await AppContext.mutations.onRemoved(item.sourceId, item);
+        ok += 1;
+      } catch (e) {
+        console.warn(`删除失败 ${item.path}: ${(e as Error).message}`);
+        failed += 1;
+      }
+    }
+    this.exitSelecting();
+    this.actionsItem = undefined;
+    this.getUIContext().getPromptAction().showToast({
+      message: failed === 0 ? `已删除 ${ok} 项` : `成功 ${ok} 项，失败 ${failed} 项`
+    });
+    await this.load(false);
+  }
+
+  private deleteSelected(): void {
+    this.deleteItems(this.selectedItems()).catch((err: Error) => {
+      this.getUIContext().getPromptAction().showToast({ message: `删除失败：${err.message}` });
+    });
+  }
+
+  private async renameItemTo(item: MediaItem, newName: string): Promise<void> {
+    const source = await this.sourceForItem(item);
+    await source.rename(item.path, newName);
+    const slash = item.path.lastIndexOf('/');
+    const parent = slash >= 0 ? item.path.substring(0, slash) : '';
+    const newPath = parent === '' ? newName : `${parent}/${newName}`;
+    await AppContext.mutations.onRenamed(item.sourceId, item, newPath, newName);
+    this.renameVisible = false;
+    this.renameItem = undefined;
+    await this.load(false);
+  }
+
+  private async openInfo(item: MediaItem): Promise<void> {
+    this.actionsItem = undefined;
+    const meta = AppContext.meta.get(item.sourceId, item.path, item.size);
+    this.infoWidth = meta !== undefined && meta.width !== undefined ? meta.width : 0;
+    this.infoHeight = meta !== undefined && meta.height !== undefined ? meta.height : 0;
+    this.infoContainer = '';
+    this.infoVideoCodec = '';
+    this.infoAudioCodec = '';
+    this.infoItem = item;
+    try {
+      const source = await this.sourceForItem(item);
+      const decision = await AppContext.compat.check(source, item);
+      const probe = decision.probe;
+      if (probe !== undefined) {
+        this.infoContainer = probe.container;
+        this.infoVideoCodec = probe.videoCodecs.join(' / ');
+        this.infoAudioCodec = probe.audioCodecs.join(' / ');
+      }
+    } catch (e) {
+      console.warn(`读取视频信息失败: ${(e as Error).message}`);
+    }
+  }
+
+  private toggleFavorite(item: MediaItem): void {
+    const favorite = AppContext.favorites.toggle({
+      sourceId: item.sourceId,
+      path: item.path,
+      name: item.name,
+      size: item.size,
+      addedAt: Date.now()
+    });
+    AppContext.favorites.save();
+    AppStorage.setOrCreate('favoritesRefreshToken', Date.now());
+    this.getUIContext().getPromptAction().showToast({
+      message: favorite ? '已加入收藏' : '已取消收藏'
+    });
+    this.actionsItem = undefined;
+  }
+
+  private enqueue(item: MediaItem): void {
+    AppContext.queue.insert({
+      sourceId: item.sourceId,
+      path: item.path,
+      name: item.name,
+      size: item.size
+    }, AppContext.queue.currentIndex() + 1);
+    this.getUIContext().getPromptAction().showToast({ message: '已加入播放队列' });
+    this.actionsItem = undefined;
+  }
+
+  private async setCover(item: MediaItem): Promise<void> {
+    try {
+      const source = await this.sourceForItem(item);
+      const seconds = AppContext.settings.getCoverFrameSeconds() * 1000;
+      const duration = item.durationMs ?? 0;
+      const position = duration > 0 ? Math.min(seconds, Math.max(0, duration - 1000)) : seconds;
+      await AppContext.cover.setCover(mediaKey(item.sourceId, item.path), source, item.path,
+        position);
+      AppStorage.setOrCreate('coverRefreshToken', Date.now());
+      this.getUIContext().getPromptAction().showToast({ message: '已设为封面' });
+    } catch (e) {
+      this.getUIContext().getPromptAction().showToast({ message: '取帧失败，请重试' });
+    }
+    this.actionsItem = undefined;
+  }
+
+  private copyPath(item: MediaItem): void {
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, item.path);
+    pasteboard.getSystemPasteboard().setData(data).then(() => {
+      this.getUIContext().getPromptAction().showToast({ message: '路径已复制' });
+    }).catch((err: Error) => {
+      this.getUIContext().getPromptAction().showToast({ message: '复制失败' });
+    });
+  }
+
+  private async shareItem(item: MediaItem): Promise<void> {
+    const source = AppContext.sourceStore.get(item.sourceId);
+    if (source === undefined || source.type !== 'local' || source.localRootUri === undefined) {
+      return;
+    }
+    const root = source.localRootUri;
+    const path = root.endsWith('/') ? `${root}${item.path}` : `${root}/${item.path}`;
+    try {
+      const data = new systemShare.SharedData({
+        utd: 'general.file',
+        uri: path,
+        title: item.name
+      });
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const options: systemShare.ShareControllerOptions = {};
+      await new systemShare.ShareController(data).show(ctx, options);
+    } catch (e) {
+      this.getUIContext().getPromptAction().showToast({ message: '无法打开分享面板' });
+    }
+    this.actionsItem = undefined;
+  }
+
+  private favoriteSelected(): void {
+    const items = this.selectedItems();
+    for (const item of items) {
+      if (!AppContext.favorites.has(item.sourceId, item.path)) {
+        AppContext.favorites.add({
+          sourceId: item.sourceId,
+          path: item.path,
+          name: item.name,
+          size: item.size,
+          addedAt: Date.now()
+        });
+      }
+    }
+    AppContext.favorites.save();
+    AppStorage.setOrCreate('favoritesRefreshToken', Date.now());
+    this.getUIContext().getPromptAction().showToast({ message: `已收藏 ${items.length} 项` });
+    this.exitSelecting();
+  }
+
+  private isFavorite(item: MediaItem): boolean {
+    return AppContext.favorites.has(item.sourceId, item.path);
+  }
+
+  private canShare(item: MediaItem): boolean {
+    const source = AppContext.sourceStore.get(item.sourceId);
+    return source !== undefined && source.type === 'local' && source.localRootUri !== undefined;
+  }
+
+  private sourceLabelFor(item: MediaItem): string {
+    const source = AppContext.sourceStore.get(item.sourceId);
+    return source === undefined ? '' : source.label;
+  }
+
+  private confirmRename(name: string): Promise<void> {
+    const item = this.renameItem;
+    if (item === undefined) {
+      return Promise.reject(new Error('没有选中文件'));
+    }
+    return this.renameItemTo(item, name);
+  }
+
+  private copyInfoPath(): void {
+    const item = this.infoItem;
+    if (item !== undefined) {
+      this.copyPath(item);
+    }
+  }
+
+  private bitrateText(): string {
+    const item = this.infoItem;
+    if (item === undefined) {
+      return '';
+    }
+    const duration = item.durationMs ?? 0;
+    if (duration <= 0) {
+      return '';
+    }
+    const bps = item.size * 8 / (duration / 1000);
+    return `${(bps / 1000000).toFixed(1)} Mbps`;
   }
 
   private async openVideo(item: MediaItem): Promise<void> {
@@ -260,25 +609,65 @@ export struct BrowsePage {
 
   build() {
     NavDestination() {
-      Column() {
+      Stack() {
+        Column() {
         Row({ space: 8 }) {
           Button('←').onClick(() => this.pathStack.pop())
-          Text(this.params.path === '' ? '根目录' : this.params.path)
-            .fontSize(16).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button(`排序：${this.sortLabel()}`)
-            .fontSize(12)
-            .bindMenu([
-              { value: '名称', action: () => { this.sortMode = 'name'; this.rebuildDisplay(); } },
-              { value: '修改时间', action: () => { this.sortMode = 'mtime'; this.rebuildDisplay(); } },
-              { value: '大小', action: () => { this.sortMode = 'size'; this.rebuildDisplay(); } }
-            ])
-          Button(this.onlyPlayable ? '仅可播 ✓' : '仅可播')
-            .fontSize(12)
-            .onClick(() => {
-              this.onlyPlayable = !this.onlyPlayable;
-              this.rebuildDisplay();
+          if (this.selecting) {
+            Text(`已选 ${this.selected.length} 项`)
+              .fontSize(16).layoutWeight(1).maxLines(1)
+            Button('全选').fontSize(12).onClick(() => this.selectAll())
+            Button('取消').fontSize(12).onClick(() => this.exitSelecting())
+          } else {
+            Text(this.params.path === '' ? '根目录' : this.params.path)
+              .fontSize(16).fontColor(this.colors().textPrimary).layoutWeight(1).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Button(`排序：${this.sortLabel()}`)
+              .fontSize(12)
+              .bindMenu([
+                {
+                  value: '名称',
+                  action: () => {
+                    this.sortMode = 'name';
+                    AppContext.settings.setBrowseSortMode('name');
+                    AppContext.settings.save();
+                    this.rebuildDisplay();
+                  }
+                },
+                {
+                  value: '修改时间',
+                  action: () => {
+                    this.sortMode = 'mtime';
+                    AppContext.settings.setBrowseSortMode('mtime');
+                    AppContext.settings.save();
+                    this.rebuildDisplay();
+                  }
+                },
+                {
+                  value: '大小',
+                  action: () => {
+                    this.sortMode = 'size';
+                    AppContext.settings.setBrowseSortMode('size');
+                    AppContext.settings.save();
+                    this.rebuildDisplay();
+                  }
+                }
+              ])
+            Button(this.onlyPlayable ? '仅可播 ✓' : '仅可播')
+              .fontSize(12)
+              .onClick(() => {
+                this.onlyPlayable = !this.onlyPlayable;
+                AppContext.settings.setBrowseOnlyPlayable(this.onlyPlayable);
+                AppContext.settings.save();
+                this.rebuildDisplay();
+              })
+            Button(this.grid ? '列表' : '网格').onClick(() => {
+              this.grid = !this.grid;
+              AppContext.settings.setBrowseGridView(this.grid);
+              AppContext.settings.save();
             })
-          Button(this.grid ? '列表' : '网格').onClick(() => this.grid = !this.grid)
+            Button('多选').fontSize(12).onClick(() => this.selecting = true)
+          }
         }.width('100%').padding(12)
 
         Refresh({ refreshing: $$this.refreshing }) {
@@ -286,12 +675,20 @@ export struct BrowsePage {
             LoadingProgress().width(48).height(48).margin({ top: 40 })
           } else if (this.error !== '') {
             Column({ space: 12 }) {
-              Text(this.error).fontColor('#c33')
-              Button('重试').onClick(() => {
-                this.refresh(true).catch((err: Error) => {
-                  console.warn(`刷新失败: ${err.message}`);
-                });
-              })
+              Text(this.error).fontColor(this.colors().danger)
+              Row({ space: 12 }) {
+                Button('重试').onClick(() => {
+                  this.refresh(true).catch((err: Error) => {
+                    console.warn(`刷新失败: ${err.message}`);
+                  });
+                })
+                Button('更新凭据').onClick(() => {
+                  this.pathStack.pushPath({
+                    name: Routes.SETTINGS,
+                    param: this.params.sourceId
+                  });
+                })
+              }
             }.padding(24)
           } else if (this.display.length === 0) {
             EmptyState({ title: '空文件夹', hint: '这里还没有视频文件' })
@@ -304,10 +701,16 @@ export struct BrowsePage {
                     thumbUri: '',
                     isNew: this.isNewPath(item),
                     source: this.source,
-                    onOpen: () => this.open(item)
+                    selectable: this.selecting,
+                    selected: this.isSelected(item),
+                    progressRatio: this.progressRatioOf(item),
+                    progressLabel: this.progressLabelOf(item),
+                    onOpen: () => this.open(item),
+                    onLongPress: () => this.openActions(item)
                   })
                 }
-              }, (item: MediaItem) => `${item.path}|${this.isNewPath(item) ? 1 : 0}`)
+              }, (item: MediaItem) =>
+                `${item.path}|${this.isNewPath(item) ? 1 : 0}|${this.isDark ? 1 : 0}`)
             }
             .columnsTemplate(this.columns())
             .columnsGap(8).rowsGap(8).padding(8).layoutWeight(1)
@@ -316,26 +719,39 @@ export struct BrowsePage {
               ForEach(this.display, (item: MediaItem) => {
                 ListItem() {
                   Row({ space: 10 }) {
+                    if (this.selecting) {
+                      Text(this.isSelected(item) ? '✓' : '').fontSize(13).fontColor(Color.White)
+                        .width(22).height(22).textAlign(TextAlign.Center)
+                        .backgroundColor(this.isSelected(item) ? '#22AA77' : '#E0E0E0')
+                        .borderRadius(11)
+                    }
                     Text(item.isDir ? '📁' : '🎬').fontSize(22)
                     Column({ space: 2 }) {
                       Row({ space: 6 }) {
-                        Text(item.name).fontSize(15).maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                        Text(item.name).fontSize(15).fontColor(this.colors().textPrimary)
+                          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .layoutWeight(1)
                         if (this.isNewPath(item)) {
                           Text('NEW').fontSize(9).fontColor(Color.White).backgroundColor('#2a7')
                             .padding({ left: 4, right: 4, top: 1, bottom: 1 }).borderRadius(3)
                         }
                       }.width('100%')
-                      Text(item.isDir ? '文件夹' : `${(item.size / 1048576).toFixed(0)} MB`)
-                        .fontSize(11).fontColor('#888')
+                      Text(item.isDir ? '文件夹'
+                        : `${(item.size / 1048576).toFixed(0)} MB${this.progressLabelOf(item) === ''
+                          ? '' : ` · ${this.progressLabelOf(item)}`}`)
+                        .fontSize(11).fontColor(this.colors().textSecondary)
                     }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                     if (!item.isDir && !item.playable) {
                       Text('不支持').fontSize(10).fontColor(Color.White).backgroundColor('#c33')
                         .padding({ left: 4, right: 4 }).borderRadius(3)
                     }
                   }.padding(10)
-                }.onClick(() => this.open(item))
-              }, (item: MediaItem) => `${item.path}|${this.isNewPath(item) ? 1 : 0}`)
+                }
+                .onClick(() => this.open(item))
+                .priorityGesture(LongPressGesture({ repeat: false })
+                  .onAction(() => this.openActions(item)))
+              }, (item: MediaItem) =>
+                `${item.path}|${this.isNewPath(item) ? 1 : 0}|${this.isDark ? 1 : 0}`)
             }.layoutWeight(1).padding({ left: 12, right: 12 })
           }
         }
@@ -345,6 +761,137 @@ export struct BrowsePage {
             console.warn(`刷新失败: ${err.message}`);
           });
         })
+
+        if (this.selecting) {
+          Row({ space: 10 }) {
+            Button('全选').layoutWeight(1).onClick(() => this.selectAll())
+            Button('收藏').layoutWeight(1).onClick(() => this.favoriteSelected())
+            Button('删除').layoutWeight(1).backgroundColor('#CC3333')
+              .onClick(() => this.deleteSelected())
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .backgroundColor(this.colors().surface)
+        }
+      }.width('100%').height('100%').backgroundColor(this.colors().background)
+
+      if (this.actionsItem !== undefined) {
+        Stack() {
+          Column()
+            .width('100%').height('100%').backgroundColor('#66000000')
+            .onClick(() => this.actionsItem = undefined)
+          FileActionsSheet({
+            item: this.actionsItem,
+            isFavorite: this.isFavorite(this.actionsItem),
+            canWrite: true,
+            canShare: this.canShare(this.actionsItem),
+            onPlay: () => {
+              const item = this.actionsItem;
+              this.actionsItem = undefined;
+              if (item !== undefined) {
+                this.open(item);
+              }
+            },
+            onInfo: () => {
+              const item = this.actionsItem;
+              if (item !== undefined) {
+                this.openInfo(item).catch((err: Error) => {
+                  console.warn(`打开信息失败: ${err.message}`);
+                });
+              }
+            },
+            onRename: () => {
+              this.renameItem = this.actionsItem;
+              this.renameVisible = true;
+              this.actionsItem = undefined;
+            },
+            onDelete: () => {
+              const item = this.actionsItem;
+              if (item !== undefined) {
+                this.deleteItems([item]).catch((err: Error) => {
+                  console.warn(`删除失败: ${err.message}`);
+                });
+              }
+            },
+            onSetCover: () => {
+              const item = this.actionsItem;
+              if (item !== undefined) {
+                this.setCover(item);
+              }
+            },
+            onToggleFavorite: () => {
+              const item = this.actionsItem;
+              if (item !== undefined) {
+                this.toggleFavorite(item);
+              }
+            },
+            onEnqueue: () => {
+              const item = this.actionsItem;
+              if (item !== undefined) {
+                this.enqueue(item);
+              }
+            },
+            onCopyPath: () => {
+              const item = this.actionsItem;
+              if (item !== undefined) {
+                this.copyPath(item);
+              }
+            },
+            onShare: () => {
+              const item = this.actionsItem;
+              if (item !== undefined) {
+                this.shareItem(item).catch((err: Error) => {
+                  console.warn(`分享失败: ${err.message}`);
+                });
+              }
+            },
+            onClose: () => this.actionsItem = undefined
+          })
+        }.width('100%').height('100%').alignContent(Alignment.Center)
+      }
+
+      if (this.renameVisible && this.renameItem !== undefined) {
+        Stack() {
+          Column()
+            .width('100%').height('100%').backgroundColor('#66000000')
+            .onClick(() => {
+              this.renameVisible = false;
+              this.renameItem = undefined;
+            })
+          RenameDialog({
+            show: $renameVisible,
+            currentName: this.renameItem.name,
+            onConfirm: (name: string) => this.confirmRename(name),
+            onCancel: () => {
+              this.renameVisible = false;
+              this.renameItem = undefined;
+            }
+          })
+        }.width('100%').height('100%').alignContent(Alignment.Center)
+      }
+
+      if (this.infoItem !== undefined) {
+        Stack() {
+          Column()
+            .width('100%').height('100%').backgroundColor('#66000000')
+            .onClick(() => this.infoItem = undefined)
+          MediaInfoSheet({
+            title: this.infoItem.name,
+            sourceLabel: this.sourceLabelFor(this.infoItem),
+            path: this.infoItem.path,
+            fileSize: this.infoItem.size,
+            durationMs: this.infoItem.durationMs ?? 0,
+            videoWidth: this.infoWidth,
+            videoHeight: this.infoHeight,
+            container: this.infoContainer,
+            videoCodec: this.infoVideoCodec,
+            audioCodec: this.infoAudioCodec,
+            bitrate: this.bitrateText(),
+            onCopyPath: () => this.copyInfoPath(),
+            onClose: () => this.infoItem = undefined
+          })
+        }.width('100%').height('100%').alignContent(Alignment.Center)
+      }
       }.width('100%').height('100%')
     }.hideTitleBar(true)
   }

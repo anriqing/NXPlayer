@@ -5,6 +5,8 @@ import { PlayerPage } from './PlayerPage';
 import { SettingsPage } from './SettingsPage';
 import { HistoryPage } from './HistoryPage';
 import { SearchPage } from './SearchPage';
+import { FavoritesPage } from './FavoritesPage';
+import { GlobalSettingsPage } from './GlobalSettingsPage';
 import { Routes, BrowseParams, PlayerParams } from '../common/NavigationRoutes';
 
 @Entry
@@ -26,6 +28,10 @@ struct Index {
       HistoryPage()
     } else if (name === Routes.SEARCH) {
       SearchPage()
+    } else if (name === Routes.FAVORITES) {
+      FavoritesPage()
+    } else if (name === Routes.SETTINGS_GENERAL) {
+      GlobalSettingsPage()
     }
   }
 

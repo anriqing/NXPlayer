@@ -60,6 +60,23 @@ export class HistoryStore {
     this.data.delete(HistoryStore.keyOf(sourceId, path));
   }
 
+  clear(): void {
+    this.data.clear();
+  }
+
+  renamePath(sourceId: string, oldPath: string, newPath: string, name: string): void {
+    const oldKey = HistoryStore.keyOf(sourceId, oldPath);
+    const entry = this.data.get(oldKey);
+    if (entry === undefined) {
+      return;
+    }
+    this.data.delete(oldKey);
+    entry.path = newPath;
+    entry.name = name;
+    this.data.set(HistoryStore.keyOf(sourceId, newPath), entry);
+    this.trim();
+  }
+
   removeBySource(sourceId: string): void {
     const prefix = `${sourceId}${HistoryStore.SEP}`;
     const keys: string[] = [];

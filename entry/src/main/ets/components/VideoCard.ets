@@ -5,6 +5,8 @@ import { MediaProbe } from '../service/media/FrameExtractor';
 import { AppContext } from '../common/AppContext';
 import { AppTheme } from '../service/theme/AppTheme';
 import { Type } from '../common/Typography';
+import { FolderCoverLoader } from '../service/library/FolderCoverLoader';
+import { FolderTints } from '../utils/FolderTints';
 
 // Grid tile for a single directory entry. aboutToAppear kicks off a background
 // thumbnail request; the cache serves repeat visits immediately, otherwise the
@@ -48,11 +50,12 @@ export struct VideoCard {
   // Subtitle under the title: folder, or "size · date" when mtime is known.
   private subtitle(): string {
     if (this.item.isDir) {
-      return '文件夹';
+      const folderMtime: number = this.item.mtime ?? 0;
+      return folderMtime > 0 ? TimeFormat.date(folderMtime) : '文件夹';
     }
     const size = `${(this.item.size / 1048576).toFixed(0)} MB`;
     if (this.item.mtime !== undefined && this.item.mtime > 0) {
-      return `${size} · ${TimeFormat.date(this.item.mtime)}`;
+      return `${size}  ${TimeFormat.date(this.item.mtime)}`;
     }
     return size;
   }
@@ -65,10 +68,14 @@ export struct VideoCard {
   }
 
   aboutToAppear(): void {
-    if (this.item.isDir || !this.item.playable || this.source === undefined) {
+    this.active = true;
+    if (this.item.isDir) {
+      this.resolveFolderCover();
       return;
     }
-    this.active = true;
+    if (!this.item.playable || this.source === undefined) {
+      return;
+    }
     AppContext.thumb.request(this.source, this.item, (path: string, meta?: MediaProbe) => {
       if (this.active) {
         this.localThumb = path;
@@ -78,6 +85,14 @@ export struct VideoCard {
       }
     }).catch((err: Error) => {
       console.warn(`请求缩略图失败: ${err.message}`);
+    });
+  }
+
+  private resolveFolderCover(): void {
+    FolderCoverLoader.load(this.source, this.item.sourceId, this.item.path, (uri: string) => {
+      if (this.active) {
+        this.localThumb = uri;
+      }
     });
   }
 
@@ -96,14 +111,22 @@ export struct VideoCard {
         } else if (this.cachedThumbUri !== '') {
           Image(this.cachedThumbUri).width('100%').height('100%').objectFit(ImageFit.Contain)
         } else if (this.localThumb !== '') {
-          Image(this.localThumb).width('100%').height('100%').objectFit(ImageFit.Contain)
+          // Folder covers crop to fill the 16:9 tile; video cards keep Contain
+          // so a vertical video is shown whole instead of truncated.
+          Image(this.localThumb).width('100%').height('100%')
+            .objectFit(this.item.isDir ? ImageFit.Cover : ImageFit.Contain)
         } else {
           Column() {
             Image(this.item.isDir ? $r('app.media.ic_folder') : $r('app.media.ic_play'))
               .width(28).height(28)
-              .fillColor(AppTheme.colors(this.isDark).textSecondary).opacity(0.45)
+              .fillColor(this.item.isDir
+                ? FolderTints.of(this.item.name, this.isDark).icon
+                : AppTheme.colors(this.isDark).textSecondary)
+              .opacity(this.item.isDir ? 1 : 0.45)
           }.width('100%').height('100%').justifyContent(FlexAlign.Center)
-          .backgroundColor(AppTheme.colors(this.isDark).surfaceAlt)
+          .backgroundColor(this.item.isDir
+            ? FolderTints.of(this.item.name, this.isDark).bg
+            : AppTheme.colors(this.isDark).surfaceAlt)
         }
         if (!this.item.isDir && !this.item.playable) {
           Text('不支持').fontSize(Type.Badge).fontColor(Color.White).backgroundColor('#c33')

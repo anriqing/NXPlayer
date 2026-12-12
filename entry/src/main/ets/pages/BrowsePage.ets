@@ -1,4 +1,4 @@
-import { Source, MediaItem, HistoryEntry } from '../model/Types';
+import { Source, MediaItem, HistoryEntry, RecentEntry } from '../model/Types';
 import { AppContext } from '../common/AppContext';
 import { Routes, BrowseParams, PlayerParams } from '../common/NavigationRoutes';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
@@ -22,6 +22,8 @@ import { common } from '@kit.AbilityKit';
 import { systemShare } from '@kit.ShareKit';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
 import { Type, Control } from '../common/Typography';
+import { BrowseListRow } from '../components/BrowseListRow';
+import { folderCovers } from '../service/library/FolderCovers';
 
 @Component
 export struct BrowsePage {
@@ -71,10 +73,26 @@ export struct BrowsePage {
     this.sortMode = AppContext.settings.getBrowseSortMode();
     this.grid = AppContext.settings.getBrowseGridView();
     this.onlyPlayable = AppContext.settings.getBrowseOnlyPlayable();
+    this.rebuildFolderCovers();
     await this.reload();
   }
 
+  // Folder tiles borrow one frame from a video inside them; the scan index
+  // supplies the mapping so no extra SMB listing is needed. Probed resolutions
+  // steer the pick toward landscape videos, whose frame fills a 16:9 tile.
+  private rebuildFolderCovers(): void {
+    folderCovers.build(AppContext.search.collect(AppContext.sourceStore.list()),
+      (entry: RecentEntry): boolean => {
+        const meta = AppContext.meta.get(entry.sourceId, entry.path, entry.size);
+        if (meta === undefined || meta.width === undefined || meta.height === undefined) {
+          return false;
+        }
+        return meta.width >= meta.height;
+      });
+  }
+
   onLibraryChanged(): void {
+    this.rebuildFolderCovers();
     this.reload().catch((err: Error) => {
       console.warn(`库变更后刷新失败: ${err.message}`);
     });
@@ -85,8 +103,9 @@ export struct BrowsePage {
     this.display = this.display.slice();
   }
 
-  // 1 column below 600vp, 2 through 840vp, 3 through 1200vp, 5 above (tablets
-  // and desktop-sized windows get a denser grid; phones stay 1–2 columns).
+  // 1 column below 600vp, 2 through 840vp, 3 through 1200vp, 7 above. The
+  // tablet/desktop breakpoint is dense on purpose: five large tiles left a
+  // directory of folders looking mostly empty.
   private columns(): string {
     if (this.windowWidth < 600) {
       return '1fr';
@@ -97,7 +116,29 @@ export struct BrowsePage {
     if (this.windowWidth <= 1200) {
       return '1fr 1fr 1fr';
     }
-    return '1fr 1fr 1fr 1fr 1fr';
+    return '1fr 1fr 1fr 1fr 1fr 1fr 1fr';
+  }
+
+  // List mode uses rows: two columns already halve the empty width on tablets,
+  // three keep a ~460vp row at 1440vp instead of one very long line.
+  private listColumns(): string {
+    if (this.windowWidth < 840) {
+      return '1fr';
+    }
+    if (this.windowWidth < 1200) {
+      return '1fr 1fr';
+    }
+    return '1fr 1fr 1fr';
+  }
+
+  private dirCount(): number {
+    let count: number = 0;
+    for (const item of this.display) {
+      if (item.isDir) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   // NEW lookup for one row: files consult newPaths, directories newDirs.
@@ -715,6 +756,14 @@ export struct BrowsePage {
           }
         }.width('100%').padding(12)
 
+        Row({ space: 10 }) {
+          Text(`${this.dirCount()} 个文件夹`).fontSize(Type.Meta)
+            .fontColor(this.colors().textSecondary)
+          Text(`${this.display.length - this.dirCount()} 个视频`).fontSize(Type.Meta)
+            .fontColor(this.colors().textSecondary)
+          Blank()
+        }.width('100%').padding({ left: 16, right: 16, bottom: 6 })
+
         if (this.searchOpen) {
           Row({ space: 8 }) {
             TextInput({ text: this.localQuery, placeholder: '在当前文件夹搜索' })
@@ -778,47 +827,26 @@ export struct BrowsePage {
             .columnsTemplate(this.columns())
             .columnsGap(8).rowsGap(8).padding(8).layoutWeight(1)
           } else {
-            List({ space: 8 }) {
+            Grid() {
               ForEach(this.display, (item: MediaItem) => {
-                ListItem() {
-                  Row({ space: 10 }) {
-                    if (this.selecting) {
-                      Text(this.isSelected(item) ? '✓' : '').fontSize(13)
-                        .fontColor(this.colors().onAccent)
-                        .width(22).height(22).textAlign(TextAlign.Center)
-                        .backgroundColor(this.isSelected(item) ? this.colors().accent : this.colors().divider)
-                        .borderRadius(11)
-                    }
-                    Image(item.isDir ? $r('app.media.ic_folder') : $r('app.media.ic_play'))
-                      .width(22).height(22)
-                      .fillColor(this.colors().textSecondary).opacity(0.7)
-                    Column({ space: 2 }) {
-                      Row({ space: 6 }) {
-                        Text(item.name).fontSize(Type.Title).fontColor(this.colors().textPrimary)
-                          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .layoutWeight(1)
-                        if (this.isNewPath(item)) {
-                          Text('NEW').fontSize(Type.Badge).fontColor('#1E222B').backgroundColor('#E08A2E')
-                            .padding({ left: 4, right: 4, top: 1, bottom: 1 }).borderRadius(3)
-                        }
-                      }.width('100%')
-                      Text(item.isDir ? '文件夹'
-                        : `${(item.size / 1048576).toFixed(0)} MB${this.progressLabelOf(item) === ''
-                          ? '' : ` · ${this.progressLabelOf(item)}`}`)
-                        .fontSize(Type.Meta).fontColor(this.colors().textSecondary)
-                    }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                    if (!item.isDir && !item.playable) {
-                      Text('不支持').fontSize(Type.Badge).fontColor(Color.White).backgroundColor('#c33')
-                        .padding({ left: 4, right: 4 }).borderRadius(3)
-                    }
-                  }.padding(10)
+                GridItem() {
+                  BrowseListRow({
+                    item: item,
+                    isNew: this.isNewPath(item),
+                    selectable: this.selecting,
+                    selected: this.isSelected(item),
+                    progressRatio: this.progressRatioOf(item),
+                    progressLabel: this.progressLabelOf(item),
+                    source: this.source,
+                    onOpen: () => this.open(item),
+                    onLongPress: () => this.openActions(item)
+                  })
                 }
-                .onClick(() => this.open(item))
-                .priorityGesture(LongPressGesture({ repeat: false })
-                  .onAction(() => this.openActions(item)))
               }, (item: MediaItem) =>
                 `${item.path}|${this.isNewPath(item) ? 1 : 0}|${this.isDark ? 1 : 0}`)
-            }.layoutWeight(1).padding({ left: 12, right: 12 })
+            }
+            .columnsTemplate(this.listColumns())
+            .columnsGap(8).rowsGap(8).padding(8).layoutWeight(1)
           }
         }
         .layoutWeight(1)

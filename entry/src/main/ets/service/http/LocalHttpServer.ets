@@ -79,6 +79,9 @@ export class LocalHttpServer {
 
   unregister(fileId: string): void {
     this.streams.delete(fileId);
+    // Re-arm the idle countdown: if this was the last stream and no connection
+    // is open, the server can now shut itself down. No-ops otherwise.
+    this.scheduleIdleStop();
   }
 
   url(fileId: string): string {
@@ -257,9 +260,9 @@ export class LocalHttpServer {
         this.currentPort = 0;
       }
     } finally {
+      this.streams.clear();
+      this.active = 0;
       this.stopping = false;
     }
-    this.streams.clear();
-    this.active = 0;
   }
 }

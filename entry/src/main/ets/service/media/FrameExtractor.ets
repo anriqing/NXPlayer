@@ -20,7 +20,13 @@ export class FrameExtractor {
       const value = meta.duration === undefined ? 0 : Number(meta.duration);
       return Number.isFinite(value) ? value : 0;
     } finally {
-      extractor.release();
+      // Await so the fd is fully released before the caller reuses it (e.g.
+      // duration() then frame() on the same PlaybackTarget).
+      try {
+        await extractor.release();
+      } catch (e) {
+        // A failed release must not mask the extracted result.
+      }
     }
   }
 
@@ -36,7 +42,11 @@ export class FrameExtractor {
           height: height
         });
       } finally {
-        extractor.release();
+        try {
+          await extractor.release();
+        } catch (e) {
+          // A failed release must not mask the extracted frame.
+        }
       }
     }
     const generator = await media.createAVImageGenerator();
@@ -47,7 +57,11 @@ export class FrameExtractor {
         height: height
       });
     } finally {
-      generator.release();
+      try {
+        await generator.release();
+      } catch (e) {
+        // A failed release must not mask the extracted frame.
+      }
     }
   }
 

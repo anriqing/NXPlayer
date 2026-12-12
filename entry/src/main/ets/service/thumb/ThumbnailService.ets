@@ -9,7 +9,8 @@ import { sha1Hex } from '../../utils/Hash';
 interface QueueItem {
   source: MediaSource;
   item: MediaItem;
-  onReady: (path: string) => void;
+  hash: string;
+  path: string;
 }
 
 interface CachedThumb {
@@ -26,6 +27,10 @@ interface CachedThumb {
 export class ThumbnailService {
   private cacheDir: string = '';
   private queue: QueueItem[] = [];
+  // hash -> callbacks waiting for that thumbnail. One entry means at most one
+  // queued job per unique file, however often a card is re-created by a list
+  // toggle or refresh.
+  private pending: Map<string, Array<(path: string) => void>> = new Map();
   private running: boolean = false;
   private playerPlaying: boolean = false;
 
@@ -60,15 +65,24 @@ export class ThumbnailService {
   }
 
   async request(source: MediaSource, item: MediaItem, onReady: (path: string) => void): Promise<void> {
-    if (this.dir() === '') {
+    const dir = this.dir();
+    if (dir === '') {
       return;
     }
-    const path = await this.thumbPath(this.keyOf(item));
+    const hash = await sha1Hex(this.keyOf(item));
+    const path = `${dir}/${hash}.jpg`;
     if (fs.accessSync(path)) {
       onReady(fileUri.getUriFromPath(path));
       return;
     }
-    this.queue.push({ source: source, item: item, onReady: onReady });
+    // Coalesce every waiter for this file into the single queued job.
+    const waiting = this.pending.get(hash);
+    if (waiting !== undefined) {
+      waiting.push(onReady);
+      return;
+    }
+    this.pending.set(hash, [onReady]);
+    this.queue.push({ source: source, item: item, hash: hash, path: path });
     await this.pump();
   }
 
@@ -88,19 +102,58 @@ export class ThumbnailService {
         if (this.playerPlaying) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 200));
         }
+        let uri = '';
         try {
-          await this.generate(job);
+          uri = await this.generate(job);
         } catch (e) {
           // One bad file must not stall the queue; the next card still loads.
           console.warn(`生成缩略图失败: ${(e as Error).message}`);
         }
+        this.resolve(job.hash, uri);
       }
+      await this.enforceCacheCap();
     } finally {
       this.running = false;
+      // A request can arrive while the cap check above is awaiting; make sure
+      // the job it queued still gets picked up.
+      if (this.queue.length > 0) {
+        this.pump().catch((err: Error) => {
+          console.warn(`缩略图队列恢复失败: ${err.message}`);
+        });
+      }
     }
   }
 
-  private async generate(job: QueueItem): Promise<void> {
+  // Fans the result out to every card waiting on this file and forgets the
+  // key. On failure uri is empty, so cards simply keep their placeholder.
+  private resolve(hash: string, uri: string): void {
+    const waiting = this.pending.get(hash);
+    if (waiting === undefined) {
+      return;
+    }
+    this.pending.delete(hash);
+    for (const callback of waiting) {
+      try {
+        callback(uri);
+      } catch (e) {
+        console.warn(`缩略图回调失败: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  // Called once the queue drains so a long browsing session cannot grow the
+  // cache past the configured ceiling.
+  private async enforceCacheCap(): Promise<void> {
+    try {
+      if (await this.cacheSize() > Limits.THUMB_CACHE_MAX_BYTES) {
+        await this.cleanup(Limits.THUMB_CACHE_MAX_BYTES);
+      }
+    } catch (e) {
+      console.warn(`清理缩略图缓存失败: ${(e as Error).message}`);
+    }
+  }
+
+  private async generate(job: QueueItem): Promise<string> {
     const target = await job.source.openForFrame(job.item.path);
     let pixelMap: image.PixelMap | undefined = undefined;
     try {
@@ -114,9 +167,8 @@ export class ThumbnailService {
       } finally {
         packer.release();
       }
-      const dir = this.dir();
-      fs.mkdirSync(dir, true);
-      const path = await this.thumbPath(this.keyOf(job.item));
+      fs.mkdirSync(this.dir(), true);
+      const path = job.path;
       const tmp = `${path}.tmp`;
       // Write to a temp file and rename so a crash mid-write cannot leave a
       // truncated JPEG under the final cache key.
@@ -127,7 +179,7 @@ export class ThumbnailService {
         fs.closeSync(fd);
       }
       fs.renameSync(tmp, path);
-      job.onReady(fileUri.getUriFromPath(path));
+      return fileUri.getUriFromPath(path);
     } finally {
       if (pixelMap !== undefined) {
         try {
@@ -147,6 +199,10 @@ export class ThumbnailService {
     }
     let total = 0;
     for (const name of fs.listFileSync(dir)) {
+      // Half-written temp files are not usable thumbnails; do not count them.
+      if (name.endsWith('.tmp')) {
+        continue;
+      }
       try {
         total += fs.statSync(`${dir}/${name}`).size;
       } catch (e) {
@@ -156,7 +212,8 @@ export class ThumbnailService {
     return total;
   }
 
-  // Deletes least-recently-modified thumbnails until the cache fits maxBytes.
+  // Deletes least-recently-modified thumbnails until the cache fits maxBytes,
+  // and drops any leftover temp file from an interrupted write.
   async cleanup(maxBytes: number): Promise<void> {
     const dir = this.dir();
     if (dir === '' || !fs.accessSync(dir)) {
@@ -165,6 +222,14 @@ export class ThumbnailService {
     const files: CachedThumb[] = [];
     for (const name of fs.listFileSync(dir)) {
       const p = `${dir}/${name}`;
+      if (name.endsWith('.tmp')) {
+        try {
+          fs.unlinkSync(p);
+        } catch (e) {
+          // Best effort; the next cleanup retries.
+        }
+        continue;
+      }
       try {
         const st = fs.statSync(p);
         files.push({ path: p, size: st.size, mtime: st.mtime });

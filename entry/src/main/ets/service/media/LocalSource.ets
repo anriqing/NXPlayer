@@ -7,6 +7,7 @@ import { naturalCompare } from '../../utils/NaturalCompare';
 export class LocalSource implements MediaSource {
   private source: Source;
   private openFds: Map<string, number> = new Map();
+  private frameFds: Map<string, number> = new Map();
 
   constructor(source: Source) {
     this.source = source;
@@ -95,11 +96,27 @@ export class LocalSource implements MediaSource {
     }
   }
 
+  // Frame extraction gets its own fd, tracked separately from playback: the
+  // bookkeeping must never overwrite or close an fd the player still reads.
   async openForFrame(path: string): Promise<PlaybackTarget> {
-    return await this.openForPlayback(path);
+    const fd = fs.openSync(this.uriOf(path), fs.OpenMode.READ_ONLY).fd;
+    this.frameFds.set(path, fd);
+    return {
+      kind: TargetKind.FD,
+      fd: fd,
+      url: '',
+      sourceId: this.source.id,
+      path: path,
+      fileId: ''
+    };
   }
 
   async releaseFrame(target: PlaybackTarget): Promise<void> {
-    await this.releasePlayback(target);
+    const fd = this.frameFds.get(target.path);
+    if (fd === undefined) {
+      return;
+    }
+    this.frameFds.delete(target.path);
+    fs.closeSync(fd);
   }
 }

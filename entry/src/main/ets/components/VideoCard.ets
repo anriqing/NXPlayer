@@ -15,16 +15,26 @@ export struct VideoCard {
   source: MediaSource | undefined = undefined;
   onOpen: () => void = () => {};
   @State localThumb: string = '';
+  // Cleared on disappear so a thumbnail finishing after the card is recycled
+  // cannot write @State on a dead component.
+  private active: boolean = true;
 
   aboutToAppear(): void {
-    if (this.item.isDir || this.source === undefined) {
+    if (this.item.isDir || !this.item.playable || this.source === undefined) {
       return;
     }
+    this.active = true;
     AppContext.thumb.request(this.source, this.item, (path: string) => {
-      this.localThumb = path;
+      if (this.active) {
+        this.localThumb = path;
+      }
     }).catch((err: Error) => {
       console.warn(`请求缩略图失败: ${err.message}`);
     });
+  }
+
+  aboutToDisappear(): void {
+    this.active = false;
   }
 
   build() {

@@ -108,7 +108,11 @@ export class CoverService {
       }
       fs.mkdirSync(dir, true);
       const name = await sha1Hex(key);
-      const coverPath = `${dir}/${name}.jpg`;
+      // Versioned filename instead of a query string: the URI stays a plain
+      // file path (queries are not reliably supported by Image), and a new
+      // cover never overwrites bytes an on-screen Image is still decoding.
+      const updatedAt = Date.now();
+      const coverPath = `${dir}/${name}-${updatedAt}.jpg`;
       const tmp = `${coverPath}.tmp`;
       const fd = fs.openSync(tmp, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC).fd;
       try {
@@ -116,12 +120,24 @@ export class CoverService {
       } finally {
         fs.closeSync(fd);
       }
+      const previous = this.data.get(key);
       fs.renameSync(tmp, coverPath);
+      // Only after the new file is safely in place may the old one go; skip it
+      // if the name did not change (same-millisecond replacement).
+      if (previous !== undefined && previous.coverPath !== coverPath) {
+        try {
+          if (fs.accessSync(previous.coverPath)) {
+            fs.unlinkSync(previous.coverPath);
+          }
+        } catch (e) {
+          // An orphan old cover is harmless and is not referenced by the index.
+        }
+      }
       this.data.set(key, {
         coverPath: coverPath,
         coverTimeMs: positionMs,
         origin: 'frame',
-        updatedAt: Date.now()
+        updatedAt: updatedAt
       });
       this.save();
     } finally {

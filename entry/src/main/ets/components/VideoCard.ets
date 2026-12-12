@@ -22,13 +22,16 @@ export struct VideoCard {
   // cannot write @State on a dead component.
   private active: boolean = true;
 
-  // A user-picked frame cover always wins over the generated thumbnail. The
-  // token is appended as a query so the Image cache cannot serve a stale file
-  // after the cover is replaced or removed; reading this.coverToken here is
-  // also what makes the StorageLink actually re-render the card.
+  // A user-picked frame cover always wins over the generated thumbnail.
+  // CoverService versions its filenames, so the URI needs no cache-busting
+  // query; reading this.coverToken is what registers the @StorageLink
+  // dependency and re-renders the card when a cover changes.
   private coverPath(): string {
-    const uri = AppContext.cover.coverUri(`${this.item.sourceId}${String.fromCharCode(0)}${this.item.path}`);
-    return uri === '' ? '' : `${uri}?v=${this.coverToken}`;
+    const token: number = this.coverToken;
+    if (token < 0) {
+      return '';
+    }
+    return AppContext.cover.coverUri(`${this.item.sourceId}${String.fromCharCode(0)}${this.item.path}`);
   }
 
   aboutToAppear(): void {

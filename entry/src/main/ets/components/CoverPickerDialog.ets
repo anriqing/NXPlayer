@@ -187,16 +187,18 @@ export struct CoverPickerDialog {
   }
 
   private apply(): void {
-    if (this.applying || this.busy || this.scheduled || this.probing) {
+    if (!this.canApply()) {
       return;
     }
     this.applying = true;
     this.onApplied(Math.max(0, this.previewPositionMs));
   }
 
+  // Never apply before the first preview exists: previewPositionMs only means
+  // something once a frame has actually been shown.
   private canApply(): boolean {
-    return this.source !== undefined && !this.busy && !this.scheduled &&
-      !this.applying && !this.probing;
+    return this.source !== undefined && this.preview !== undefined &&
+      !this.busy && !this.scheduled && !this.applying && !this.probing;
   }
 
   build() {

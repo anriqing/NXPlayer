@@ -34,16 +34,28 @@ export struct PlayerPage {
   @StorageProp('windowWidthVp') windowWidth: number = 360;
   private engine: PlayerEngine = new PlayerEngine();
   private volume: VolumeController = new VolumeController((v: number) => this.engine.setVolume(v));
-  private startOffsetX: number = 0;
-  private startOffsetY: number = 0;
   private seekBaseMs: number = 0;
-  private lastOffsetY: number = 0;
-  private gestureMode: string = '';
   private mainWindow: window.Window | undefined = undefined;
   private brightnessLevel: number = 0.5;
   private brightnessLoaded: boolean = false;
   private brightnessSeeding: boolean = false;
   private volumeAccum: number = 0;
+  // Manual gesture recognition state. The ArkUI GestureGroup never fired on the
+  // XComponent surface (the raw touch stream does), so taps, drags and the
+  // long-press are recognized here from onTouch events.
+  private touchStartX: number = 0;
+  private touchStartY: number = 0;
+  private touchPrevX: number = 0;
+  private touchPrevY: number = 0;
+  private touchStartMs: number = 0;
+  private touchMode: string = '';
+  private touchMoved: boolean = false;
+  private longPressTimer: number = -1;
+  private longPressTriggered: boolean = false;
+  private lastTapMs: number = 0;
+  private lastTapX: number = 0;
+  private lastTapY: number = 0;
+  private tapTimer: number = -1;
   private source: MediaSource | undefined = undefined;
   private currentTarget: PlaybackTarget | undefined = undefined;
   private timer: number = -1;
@@ -282,6 +294,8 @@ export struct PlayerPage {
       this.timer = -1;
     }
     this.clearControlsTimer();
+    this.clearLongPressTimer();
+    this.clearTapTimer();
     const target = this.currentTarget;
     this.currentTarget = undefined;
     this.engine.release().then(async () => {
@@ -319,6 +333,207 @@ export struct PlayerPage {
   // Any interaction with a control keeps the overlay on screen a little longer.
   private touchControls(): void {
     this.scheduleControlsHide();
+  }
+
+  // Reads the touch point carried by the event: changedTouches first (Move/Up
+  // only carry the point that changed), falling back to touches.
+  private touchPoint(event: TouchEvent): TouchObject | undefined {
+    const changed = event.changedTouches;
+    if (changed.length > 0) {
+      return changed[0];
+    }
+    const touches = event.touches;
+    if (touches.length > 0) {
+      return touches[0];
+    }
+    return undefined;
+  }
+
+  private clearLongPressTimer(): void {
+    if (this.longPressTimer >= 0) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = -1;
+    }
+  }
+
+  private clearTapTimer(): void {
+    if (this.tapTimer >= 0) {
+      clearTimeout(this.tapTimer);
+      this.tapTimer = -1;
+    }
+  }
+
+  private resetTouchState(): void {
+    this.touchMoved = false;
+    this.touchMode = '';
+    this.isDragging = false;
+    this.volumeAccum = 0;
+  }
+
+  // Entry point for the XComponent touch stream. Locked sessions ignore every
+  // surface gesture; the unlock button lives in the controls overlay.
+  private handleSurfaceTouch(event: TouchEvent): void {
+    if (this.locked) {
+      return;
+    }
+    const point = this.touchPoint(event);
+    if (point === undefined) {
+      return;
+    }
+    if (event.type === TouchType.Down) {
+      this.onTouchDown(point);
+    } else if (event.type === TouchType.Move) {
+      this.onTouchMove(point);
+    } else if (event.type === TouchType.Up) {
+      this.onTouchUp(point);
+    } else if (event.type === TouchType.Cancel) {
+      this.onTouchCancel();
+    }
+  }
+
+  private onTouchDown(point: TouchObject): void {
+    this.touchStartX = point.x;
+    this.touchStartY = point.y;
+    this.touchPrevX = point.x;
+    this.touchPrevY = point.y;
+    this.touchStartMs = Date.now();
+    this.touchMoved = false;
+    this.touchMode = '';
+    this.longPressTriggered = false;
+    this.volumeAccum = 0;
+    this.isDragging = false;
+    // A new touch supersedes any pending single-tap toggle; lastTapMs is kept
+    // so the second tap of a double tap can still be recognized on release.
+    this.clearTapTimer();
+    const basePos = this.engine.position();
+    this.seekBaseMs = basePos > 0 ? basePos : this.positionMs;
+    this.clearLongPressTimer();
+    // ~500ms without significant movement toggles temporary 2x playback.
+    this.longPressTimer = setTimeout(() => {
+      this.longPressTimer = -1;
+      if (this.touchMoved || this.locked || this.disposed) {
+        return;
+      }
+      this.longPressTriggered = true;
+      this.engine.setSpeed(2).catch((err: Error) => {
+        console.warn(`设置倍速失败: ${err.message}`);
+      });
+    }, 500);
+  }
+
+  private onTouchMove(point: TouchObject): void {
+    const dx = point.x - this.touchStartX;
+    const dy = point.y - this.touchStartY;
+    if (!this.touchMoved && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
+      this.touchMoved = true;
+      this.clearLongPressTimer();
+    }
+    if (!this.touchMoved) {
+      // Ignore jitter under the movement threshold; keep the baseline fresh so
+      // the first increment after recognition is not a jump.
+      this.touchPrevX = point.x;
+      this.touchPrevY = point.y;
+      return;
+    }
+    const dxStep = point.x - this.touchPrevX;
+    const dyStep = point.y - this.touchPrevY;
+    if (this.touchMode === '') {
+      this.touchMode = Math.abs(dx) > Math.abs(dy) ? 'seek' : 'vertical';
+      if (this.touchMode === 'seek') {
+        // Freeze the periodic poll so it cannot overwrite the preview.
+        this.isDragging = true;
+      }
+    }
+    if (this.touchMode === 'seek') {
+      this.positionMs = Math.max(0, Math.min(this.durationMs, this.seekBaseMs + dx * 200));
+    } else if (point.x < this.windowWidth / 2) {
+      if (Math.abs(dyStep) >= 1) {
+        this.adjustBrightness(-dyStep / 500).catch((err: Error) => {
+          console.warn(`调节亮度失败: ${err.message}`);
+        });
+      }
+    } else {
+      // Accumulate vertical travel so slow drags still step the volume; one
+      // 10% step per 8vp, leftover carries forward.
+      this.volumeAccum += dyStep;
+      while (Math.abs(this.volumeAccum) >= 8) {
+        if (this.volumeAccum > 0) {
+          this.volume.decrease();
+          this.volumeAccum -= 8;
+        } else {
+          this.volume.increase();
+          this.volumeAccum += 8;
+        }
+      }
+    }
+    this.touchPrevX = point.x;
+    this.touchPrevY = point.y;
+  }
+
+  private onTouchUp(point: TouchObject): void {
+    this.clearLongPressTimer();
+    if (this.longPressTriggered) {
+      this.engine.setSpeed(this.speed).catch((err: Error) => {
+        console.warn(`恢复倍速失败: ${err.message}`);
+      });
+      this.resetTouchState();
+      this.longPressTriggered = false;
+      return;
+    }
+    if (this.touchMoved) {
+      const mode = this.touchMode;
+      this.resetTouchState();
+      if (mode === 'seek') {
+        this.engine.seek(this.positionMs).catch((err: Error) => {
+          console.warn(`seek 失败: ${err.message}`);
+        });
+      }
+      return;
+    }
+    // No movement: tap. Two taps within 300ms and ~100vp are a double tap.
+    const now = Date.now();
+    if (now - this.lastTapMs <= 300 &&
+      Math.abs(point.x - this.lastTapX) <= 100 &&
+      Math.abs(point.y - this.lastTapY) <= 100) {
+      this.clearTapTimer();
+      this.lastTapMs = 0;
+      if (point.x < this.windowWidth / 2) {
+        this.jump(-10000);
+      } else {
+        this.jump(10000);
+      }
+      return;
+    }
+    this.lastTapMs = now;
+    this.lastTapX = point.x;
+    this.lastTapY = point.y;
+    // Delay the toggle by the double-tap window; a second tap clears this timer
+    // (and zeroes lastTapMs), so the controls stay untouched on a double tap.
+    const scheduled = now;
+    this.clearTapTimer();
+    this.tapTimer = setTimeout(() => {
+      this.tapTimer = -1;
+      if (this.lastTapMs !== scheduled || this.locked || this.disposed) {
+        return;
+      }
+      this.showControls = !this.showControls;
+      if (this.showControls) {
+        this.scheduleControlsHide();
+      } else {
+        this.clearControlsTimer();
+      }
+    }, 300);
+  }
+
+  private onTouchCancel(): void {
+    this.clearLongPressTimer();
+    if (this.longPressTriggered) {
+      this.engine.setSpeed(this.speed).catch((err: Error) => {
+        console.warn(`恢复倍速失败: ${err.message}`);
+      });
+    }
+    this.resetTouchState();
+    this.longPressTriggered = false;
   }
 
   private jump(deltaMs: number): void {
@@ -546,135 +761,18 @@ export struct PlayerPage {
   build() {
     NavDestination() {
       Stack() {
-        // Taps and drags are bound directly to the XComponent: its SURFACE is
-        // what receives the touch stream, so the handlers must live on the same
-        // node. (A transparent overlay Column above it never got the touches
-        // because the surface consumed them.) Single tap toggles the controls
-        // unless locked; double-tap, pan and long-press are in the gesture group.
+        // Taps and drags are read from the XComponent's raw touch stream: the
+        // surface consumes touches, and while a single tap (.onClick) reached
+        // the app, the parallel GestureGroup never fired there. Single tap
+        // toggles the controls unless locked; double tap seeks; horizontal drag
+        // previews a seek; vertical drag adjusts brightness (left half) or
+        // volume (right half); a long press plays at 2x until release.
         XComponent({ id: 'video', type: XComponentType.SURFACE, controller: this.xController })
           .width('100%').height('100%')
           .onLoad(() => {
             this.engine.attachSurface(this.xController.getXComponentSurfaceId());
           })
-          // Single-tap toggles the control overlay unless locked.
-          .onClick(() => {
-            if (!this.locked) {
-              this.showControls = !this.showControls;
-              if (this.showControls) {
-                this.scheduleControlsHide();
-              } else {
-                this.clearControlsTimer();
-              }
-            }
-          })
-          .gesture(
-            GestureGroup(GestureMode.Parallel,
-              // Double-tap seeks -10s on the left half and +10s on the right.
-              TapGesture({ count: 2 })
-                .onAction((event: GestureEvent) => {
-                  if (this.locked || event.fingerList.length === 0) {
-                    return;
-                  }
-                  const x = event.fingerList[0].localX;
-                  if (x < this.windowWidth / 2) {
-                    this.jump(-10000);
-                  } else {
-                    this.jump(10000);
-                  }
-                }),
-              // Horizontal drag previews a seek (positionMs only) and commits on
-              // release; vertical drag adjusts window brightness on the left
-              // half or volume on the right half.
-              PanGesture()
-                .onActionStart((event: GestureEvent) => {
-                  if (this.locked) {
-                    return;
-                  }
-                  this.startOffsetX = event.offsetX;
-                  this.startOffsetY = event.offsetY;
-                  this.lastOffsetY = event.offsetY;
-                  this.volumeAccum = 0;
-                  const basePos = this.engine.position();
-                  this.seekBaseMs = basePos > 0 ? basePos : this.positionMs;
-                  this.gestureMode = '';
-                })
-                .onActionUpdate((event: GestureEvent) => {
-                  if (this.locked) {
-                    return;
-                  }
-                  const dx = event.offsetX - this.startOffsetX;
-                  const dy = event.offsetY - this.startOffsetY;
-                  if (this.gestureMode === '') {
-                    this.gestureMode = Math.abs(dx) > Math.abs(dy) ? 'seek' : 'vertical';
-                    if (this.gestureMode === 'seek') {
-                      // Freeze the periodic poll so it cannot overwrite the preview.
-                      this.isDragging = true;
-                    }
-                  }
-                  if (this.gestureMode === 'seek') {
-                    this.positionMs = Math.max(0, Math.min(this.durationMs, this.seekBaseMs + dx * 200));
-                  } else if (event.fingerList.length > 0) {
-                    const dyStep = event.offsetY - this.lastOffsetY;
-                    this.lastOffsetY = event.offsetY;
-                    if (event.fingerList[0].localX < this.windowWidth / 2) {
-                      if (Math.abs(dyStep) >= 1) {
-                        this.adjustBrightness(-dyStep / 500).catch((err: Error) => {
-                          console.warn(`调节亮度失败: ${err.message}`);
-                        });
-                      }
-                    } else {
-                      // Accumulate vertical travel so slow drags still step the
-                      // volume; one 10% step per 8vp, leftover carries forward.
-                      this.volumeAccum += dyStep;
-                      while (Math.abs(this.volumeAccum) >= 8) {
-                        if (this.volumeAccum > 0) {
-                          this.volume.decrease();
-                          this.volumeAccum -= 8;
-                        } else {
-                          this.volume.increase();
-                          this.volumeAccum += 8;
-                        }
-                      }
-                    }
-                  }
-                })
-                .onActionEnd(() => {
-                  const commit = !this.locked && this.gestureMode === 'seek';
-                  this.gestureMode = '';
-                  this.isDragging = false;
-                  this.volumeAccum = 0;
-                  if (commit) {
-                    this.engine.seek(this.positionMs).catch((err: Error) => {
-                      console.warn(`seek 失败: ${err.message}`);
-                    });
-                  }
-                })
-                .onActionCancel(() => {
-                  this.gestureMode = '';
-                  this.isDragging = false;
-                  this.volumeAccum = 0;
-                }),
-              // Long-press temporarily plays at 2x; releasing restores the
-              // speed chosen from the controls.
-              LongPressGesture()
-                .onAction(() => {
-                  if (this.locked) {
-                    return;
-                  }
-                  this.engine.setSpeed(2).catch((err: Error) => {
-                    console.warn(`设置倍速失败: ${err.message}`);
-                  });
-                })
-                .onActionEnd(() => {
-                  if (this.locked) {
-                    return;
-                  }
-                  this.engine.setSpeed(this.speed).catch((err: Error) => {
-                    console.warn(`恢复倍速失败: ${err.message}`);
-                  });
-                })
-            )
-          )
+          .onTouch((event: TouchEvent) => this.handleSurfaceTouch(event))
         if (this.error !== '') {
           Column({ space: 12 }) {
             Text(this.error).fontColor(Color.White)

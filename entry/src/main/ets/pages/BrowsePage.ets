@@ -101,12 +101,18 @@ export struct BrowsePage {
   // Recent Added scans). A corrupt index is ignored: the next scan rebuilds it,
   // and no badge is better than a wrong one.
   private loadNewPaths(source: Source): void {
+    // No completed baseline means the source has never been scanned; every
+    // indexed entry would otherwise read as new, so show no badges at all.
+    if (source.baselineAt === undefined) {
+      this.newPaths = [];
+      return;
+    }
     const loaded = AppContext.recentIndex.load(source.id);
     if (loaded.corrupted) {
       this.newPaths = [];
       return;
     }
-    const baselineAt = source.baselineAt ?? 0;
+    const baselineAt = source.baselineAt;
     const now = Date.now();
     const paths: string[] = [];
     for (const entry of loaded.entries) {
@@ -181,12 +187,12 @@ export struct BrowsePage {
                   VideoCard({
                     item: item,
                     thumbUri: '',
-                    isNew: this.newPaths.includes(item.path),
+                    isNew: !item.isDir && this.newPaths.includes(item.path),
                     source: this.source,
                     onOpen: () => this.open(item)
                   })
                 }
-              }, (item: MediaItem) => item.path)
+              }, (item: MediaItem) => `${item.path}|${this.newPaths.includes(item.path) ? 1 : 0}`)
             }
             .columnsTemplate(this.columns())
             .columnsGap(12).rowsGap(12).padding(12).layoutWeight(1)
@@ -214,7 +220,7 @@ export struct BrowsePage {
                     }
                   }.padding(10)
                 }.onClick(() => this.open(item))
-              }, (item: MediaItem) => item.path)
+              }, (item: MediaItem) => `${item.path}|${this.newPaths.includes(item.path) ? 1 : 0}`)
             }.layoutWeight(1).padding({ left: 12, right: 12 })
           }
         }

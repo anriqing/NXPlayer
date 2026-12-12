@@ -105,9 +105,11 @@ export struct SettingsPage {
   // service and clear the thumbnail cache so existing covers regenerate at the
   // new position. Validation is integer 0..3600.
   private saveCoverSeconds(): void {
-    const n = Number(this.coverSecondsText.trim());
-    if (!Number.isInteger(n) || n < 0 || n > 3600) {
-      this.getUIContext().getPromptAction().showToast({ message: '请输入 0-3600 之间的整数' });
+    // Number('') is 0, so blank input would silently save 0; reject it.
+    const text = this.coverSecondsText.trim();
+    const n = Number(text);
+    if (text === '' || !Number.isInteger(n) || n < 0 || n > 3600) {
+      this.getUIContext().getPromptAction().showToast({ message: '请输入 0-3600 的整数' });
       return;
     }
     AppContext.settings.setCoverFrameSeconds(n);
@@ -119,7 +121,7 @@ export struct SettingsPage {
       this.getUIContext().getPromptAction().showToast({ message: '已保存，缩略图缓存已清理' });
     }).catch((err: Error) => {
       console.warn(`清理缩略图缓存失败: ${err.message}`);
-      this.getUIContext().getPromptAction().showToast({ message: '已保存，缩略图缓存已清理' });
+      this.getUIContext().getPromptAction().showToast({ message: '已保存，缓存清理失败' });
     });
   }
 

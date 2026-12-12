@@ -58,8 +58,16 @@ export struct SourceEditDialog {
       share: share,
       rootPath: this.rootPath
     };
-    await this.onSave(this.label === '' ? `${host}/${share}` : this.label, '', server,
-      this.user, this.password);
+    // The caller verifies the connection before persisting; when that fails it
+    // throws a user-facing message that keeps the form open (nothing is saved).
+    try {
+      await this.onSave(this.label === '' ? `${host}/${share}` : this.label, '', server,
+        this.user, this.password);
+    } catch (e) {
+      const message = (e as Error).message;
+      this.errorText = message === '' ? '连接失败，请检查地址与账号密码' : message;
+      return;
+    }
     this.show = false;
   }
 
@@ -87,9 +95,9 @@ export struct SourceEditDialog {
               .onChange((v: string) => this.host = v)
             TextInput({ placeholder: '端口 445', text: this.port })
               .onChange((v: string) => this.port = v)
-            TextInput({ placeholder: '共享名', text: this.share })
+            TextInput({ placeholder: '共享名（例如 anriqing_存储空间1）', text: this.share })
               .onChange((v: string) => this.share = v)
-            TextInput({ placeholder: '根路径（可空）', text: this.rootPath })
+            TextInput({ placeholder: '根路径（共享内子目录，例如 tmp，不带开头 /）', text: this.rootPath })
               .onChange((v: string) => this.rootPath = v)
             TextInput({ placeholder: '账号（可空）', text: this.user })
               .onChange((v: string) => this.user = v)

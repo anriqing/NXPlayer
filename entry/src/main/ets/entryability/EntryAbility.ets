@@ -1,9 +1,18 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { AppContext } from '../common/AppContext';
 
 const DOMAIN = 0x0000;
+
+// Exposed to pages via @StorageProp('windowWidthVp'); pages pick their layout
+// breakpoint from it (phone portrait vs tablet/landscape).
+const WINDOW_WIDTH_KEY = 'windowWidthVp';
+
+function publishWindowWidth(widthPx: number): void {
+  AppStorage.setOrCreate(WINDOW_WIDTH_KEY, px2vp(widthPx));
+}
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -25,6 +34,23 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
+    });
+
+    // Seed the current width, then keep it current on rotation / resize so the
+    // grids reflow without needing a page restart.
+    windowStage.getMainWindow((err: BusinessError, win: window.Window) => {
+      if (err.code) {
+        hilog.error(DOMAIN, 'testTag', 'Failed to get main window. Cause: %{public}s', JSON.stringify(err));
+        return;
+      }
+      publishWindowWidth(win.getWindowProperties().windowRect.width);
+      try {
+        win.on('windowSizeChange', (size: window.Size) => {
+          publishWindowWidth(size.width);
+        });
+      } catch (e) {
+        hilog.error(DOMAIN, 'testTag', 'Failed to watch window size: %{public}s', JSON.stringify(e));
+      }
     });
 
     try {

@@ -52,6 +52,7 @@ export struct RecentAddedPage {
   @State detailsVisible: boolean = false;
   @State showCoverPicker: boolean = false;
   @State pickerSource: MediaSource | undefined = undefined;
+  @StorageProp('windowWidthVp') windowWidth: number = 360;
   private token: ScanToken = new ScanToken();
   // Every scan() gets a generation; only the newest one may clear `scanning`
   // or reload the cache, so a cancelled run cannot clobber a newer one.
@@ -324,27 +325,43 @@ export struct RecentAddedPage {
     };
   }
 
+  // 1 column on phones, 2 on small tablets, 3 on large tablets/landscape.
+  private recentColumns(): string {
+    if (this.windowWidth < 600) {
+      return '1fr';
+    }
+    if (this.windowWidth < 840) {
+      return '1fr 1fr';
+    }
+    return '1fr 1fr 1fr';
+  }
+
+  // Group headers stay outside the grid so they always span the full width and
+  // each day section keeps its own row count.
   @Builder
   groupContent(title: string, group: RecentEntry[]) {
     if (group.length > 0) {
       RecentGroupHeader({ title: title })
-      ForEach(group, (entry: RecentEntry) => {
-        Row({ space: 10 }) {
-          VideoCard({
-            item: this.toItem(entry),
-            thumbUri: '',
-            isNew: this.isNewEntry(entry),
-            source: this.mediaSources.get(entry.sourceId),
-            onOpen: () => this.open(entry)
-          })
-            .gesture(LongPressGesture().onAction(() => {
-              this.selected = entry;
-              this.detailsVisible = true;
-            }))
-        }
-        .padding({ left: 16, right: 16, bottom: 8 })
-        .opacity(entry.missing === true ? 0.35 : 1)
-      }, (entry: RecentEntry) => this.cardKey(entry))
+      Grid() {
+        ForEach(group, (entry: RecentEntry) => {
+          GridItem() {
+            VideoCard({
+              item: this.toItem(entry),
+              thumbUri: '',
+              isNew: this.isNewEntry(entry),
+              source: this.mediaSources.get(entry.sourceId),
+              onOpen: () => this.open(entry)
+            })
+              .gesture(LongPressGesture().onAction(() => {
+                this.selected = entry;
+                this.detailsVisible = true;
+              }))
+          }
+          .opacity(entry.missing === true ? 0.35 : 1)
+        }, (entry: RecentEntry) => this.cardKey(entry))
+      }
+      .columnsTemplate(this.recentColumns())
+      .columnsGap(12).rowsGap(12).padding({ left: 16, right: 16 })
     }
   }
 

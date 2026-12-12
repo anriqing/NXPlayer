@@ -5,6 +5,10 @@ import { SourceEditDialog } from '../components/SourceEditDialog';
 import { EmptyState } from '../components/EmptyState';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { SmbClientFactory } from '../service/smb/SmbClientFactory';
+import { SmbClient, SmbCredential } from '../service/smb/SmbClient';
+import { RecentIndexStore } from '../service/library/RecentIndexStore';
+import { Paths } from '../common/Constants';
+import { sha1Hex } from '../utils/Hash';
 
 // Some SDK versions expose stopPropagation() on ClickEvent; the installed
 // SDK's type definition does not, so declare it as an optional extension and
@@ -19,6 +23,8 @@ export struct SourcesPage {
   @Consume('pathStack') pathStack: NavPathStack;
   @State sources: Source[] = [];
   @State showEdit: boolean = false;
+  // Source ids that failed to connect in BrowsePage; shown as a red badge.
+  @StorageLink('sourceErrors') sourceErrors: string[] = [];
 
   aboutToAppear(): void {
     this.sources = AppContext.sourceStore.list();
@@ -29,21 +35,65 @@ export struct SourcesPage {
     this.sources = AppContext.sourceStore.list();
   }
 
+  // The source is only persisted after a real connect + root listing succeeds,
+  // so a typo in the share name or password fails in the form instead of
+  // leaving a dead source in the list. The candidate id must match what
+  // SourceStore.addSmb will derive (same stable-id inputs).
   private async saveSmb(label: string, server: SmbServer, user: string, password: string): Promise<void> {
+    const id = await sha1Hex(`smb:${server.host}:${server.port}/${server.share}/${server.rootPath}`);
+    const candidate: Source = {
+      id: id,
+      type: 'smb',
+      label: label,
+      smb: server,
+      enabled: true,
+      createdAt: Date.now(),
+      lastScanAt: 0,
+      baselineDone: false
+    };
+    const credential: SmbCredential = { user: user, password: password, domain: '' };
+    const client: SmbClient = SmbClientFactory.create(credential);
+    try {
+      await client.connect(candidate);
+      await client.list('');
+    } catch (e) {
+      // Never surface the underlying error text here: it can echo credentials.
+      throw new Error('连接失败，请检查主机、共享名与账号密码');
+    } finally {
+      try {
+        await client.disconnect();
+      } catch (e) {
+        // The session is being discarded anyway.
+      }
+    }
     const source = await AppContext.sourceStore.addSmb(label, server);
     if (user !== '') {
       await AppContext.credentials.put(source.id, { user: user, password: password, domain: '' });
+    }
+    // A successful test clears any stale failure badge for this id.
+    if (this.sourceErrors.includes(source.id)) {
+      this.sourceErrors = this.sourceErrors.filter((sid: string) => sid !== source.id);
     }
     this.sources = AppContext.sourceStore.list();
   }
 
   private async deleteSource(id: string): Promise<void> {
     // Drop cached media clients before forgetting the source so no orphaned
-    // SMB session or open file handle outlives the source entry.
+    // SMB session or open file handle outlives the source entry. The same
+    // cleanup as the settings page: cache, recent index and covers too.
     MediaSourceFactory.drop(id);
     await SmbClientFactory.drop(id);
     await AppContext.credentials.remove(id);
+    AppContext.libraryStore.invalidate(id);
+    const files = AppContext.ctx?.filesDir ?? '';
+    if (files !== '') {
+      new RecentIndexStore(`${files}/${Paths.RECENT_DIR}`).remove(id);
+    }
+    AppContext.cover.removeBySource(id);
     AppContext.sourceStore.remove(id);
+    if (this.sourceErrors.includes(id)) {
+      this.sourceErrors = this.sourceErrors.filter((sid: string) => sid !== id);
+    }
     this.sources = AppContext.sourceStore.list();
   }
 
@@ -76,6 +126,9 @@ export struct SourcesPage {
                   .layoutWeight(1)
                   if (!source.enabled) {
                     Text('已禁用').fontSize(12).fontColor('#c33')
+                  }
+                  if (this.sourceErrors.includes(source.id)) {
+                    Text('连接失败').fontSize(12).fontColor('#c33')
                   }
                   Button('删除')
                     .fontSize(12)
@@ -119,16 +172,18 @@ export struct SourcesPage {
             show: $showEdit,
             onSave: async (label: string, uri: string, server: SmbServer | undefined,
               user: string, password: string): Promise<void> => {
-              try {
-                if (server === undefined) {
+              if (server === undefined) {
+                try {
                   await this.saveLocal(label, uri);
-                } else {
-                  await this.saveSmb(label, server, user, password);
+                } catch (e) {
+                  console.error(`SourcesPage: failed to save local source: ${e}`);
+                  this.getUIContext().getPromptAction().showToast({ message: '保存失败，请重试' });
                 }
-              } catch (e) {
-                console.error(`SourcesPage: failed to save source: ${e}`);
-                this.getUIContext().getPromptAction().showToast({ message: '保存失败，请重试' });
+                return;
               }
+              // SMB failures propagate so SourceEditDialog can keep the form
+              // open and show the reason instead of silently closing.
+              await this.saveSmb(label, server, user, password);
             }
           })
         }

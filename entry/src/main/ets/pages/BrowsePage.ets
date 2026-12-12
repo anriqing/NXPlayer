@@ -15,11 +15,42 @@ export struct BrowsePage {
   @State loading: boolean = false;
   @State error: string = '';
   @State grid: boolean = true;
+  @StorageProp('windowWidthVp') windowWidth: number = 360;
 
   private source: MediaSource | undefined = undefined;
 
   async aboutToAppear(): Promise<void> {
     await this.reload();
+  }
+
+  // 2 columns on phones, 3 on small tablets, 4 on large tablets/landscape.
+  private columns(): string {
+    if (this.windowWidth < 600) {
+      return '1fr 1fr';
+    }
+    if (this.windowWidth < 840) {
+      return '1fr 1fr 1fr';
+    }
+    return '1fr 1fr 1fr 1fr';
+  }
+
+  // Records/clears a source-level connection failure so the sources list can
+  // flag it, while this page keeps its own error + retry UI.
+  private markSourceError(): void {
+    const current: string[] = AppStorage.get<string[]>('sourceErrors') ?? [];
+    if (!current.includes(this.params.sourceId)) {
+      const errors = current.slice();
+      errors.push(this.params.sourceId);
+      AppStorage.setOrCreate('sourceErrors', errors);
+    }
+  }
+
+  private clearSourceError(): void {
+    const current: string[] = AppStorage.get<string[]>('sourceErrors') ?? [];
+    if (current.includes(this.params.sourceId)) {
+      AppStorage.setOrCreate('sourceErrors',
+        current.filter((id: string) => id !== this.params.sourceId));
+    }
   }
 
   private async ensureSource(source: Source): Promise<MediaSource> {
@@ -44,8 +75,10 @@ export struct BrowsePage {
     try {
       const mediaSource = await this.ensureSource(source);
       this.items = await AppContext.libraryStore.list(mediaSource, source.id, this.params.path);
+      this.clearSourceError();
     } catch (e) {
       this.error = `加载失败：${(e as Error).message}`;
+      this.markSourceError();
     } finally {
       this.loading = false;
     }
@@ -97,7 +130,7 @@ export struct BrowsePage {
               }
             }, (item: MediaItem) => item.path)
           }
-          .columnsTemplate('1fr 1fr')
+          .columnsTemplate(this.columns())
           .columnsGap(12).rowsGap(12).padding(12).layoutWeight(1)
         } else {
           List({ space: 8 }) {

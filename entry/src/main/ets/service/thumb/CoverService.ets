@@ -152,6 +152,36 @@ export class CoverService {
     }
   }
 
+  // Removes every cover belonging to a source (keys are "<sourceId><NUL><path>").
+  // Called when the source is deleted so its JPEGs and index entries do not
+  // linger on disk.
+  removeBySource(sourceId: string): void {
+    const prefix = `${sourceId}${String.fromCharCode(0)}`;
+    const keys: string[] = [];
+    this.data.forEach((meta: CoverMeta, key: string) => {
+      if (key.startsWith(prefix)) {
+        keys.push(key);
+      }
+    });
+    if (keys.length === 0) {
+      return;
+    }
+    for (const key of keys) {
+      const meta = this.data.get(key);
+      if (meta !== undefined) {
+        try {
+          if (fs.accessSync(meta.coverPath)) {
+            fs.unlinkSync(meta.coverPath);
+          }
+        } catch (e) {
+          // An orphan file is harmless and no longer referenced by the index.
+        }
+      }
+      this.data.delete(key);
+    }
+    this.save();
+  }
+
   // Drops the custom cover so the list falls back to the automatic thumbnail.
   restoreDefault(key: string): void {
     const meta = this.data.get(key);

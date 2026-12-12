@@ -39,6 +39,8 @@ export struct PlayerPage {
   private mainWindow: window.Window | undefined = undefined;
   private brightnessLevel: number = 0.5;
   private brightnessLoaded: boolean = false;
+  private brightnessSeeding: boolean = false;
+  private volumeAccum: number = 0;
   private source: MediaSource | undefined = undefined;
   private currentTarget: PlaybackTarget | undefined = undefined;
   private timer: number = -1;
@@ -205,8 +207,8 @@ export struct PlayerPage {
 
   // Persists at most once per second of movement; skips when the duration is
   // unknown, during a slider drag, while a resume seek is in flight, and after
-  // the page has been disposed. lastSavedMs === -1 forces the next call (used
-  // by "restart from head"). The in-memory record is always updated; the file
+  // the page has been disposed. lastSavedMs === -1 forces the next call. The
+  // in-memory record is always updated; the file
   // is rewritten at most every PROGRESS_SAVE_INTERVAL_MS unless forced.
   private saveProgress(force: boolean = false): void {
     if (this.progressKey === '' || this.disposed || this.isDragging || this.resumeSeekPending) {
@@ -274,9 +276,16 @@ export struct PlayerPage {
       return;
     }
     if (!this.brightnessLoaded) {
+      // Only the first frame that arrives seeds from the window; concurrent
+      // frames wait so they do not re-seed with a mid-drag value.
+      if (this.brightnessSeeding) {
+        return;
+      }
+      this.brightnessSeeding = true;
       const reported = win.getWindowProperties().brightness;
       this.brightnessLevel = reported >= 0 ? reported : 0.5;
       this.brightnessLoaded = true;
+      this.brightnessSeeding = false;
     }
     this.brightnessLevel = Math.max(0.05, Math.min(1, this.brightnessLevel + delta));
     await win.setWindowBrightness(this.brightnessLevel);
@@ -288,6 +297,10 @@ export struct PlayerPage {
     }
     this.getMainWindow().then((win) => {
       if (win === undefined) {
+        return;
+      }
+      // Enabling can resolve after the page disappeared; never re-arm then.
+      if (on && this.disposed) {
         return;
       }
       win.setWindowKeepScreenOn(on).catch((err: Error) => {
@@ -337,7 +350,9 @@ export struct PlayerPage {
                   this.startOffsetX = event.offsetX;
                   this.startOffsetY = event.offsetY;
                   this.lastOffsetY = event.offsetY;
-                  this.seekBaseMs = this.positionMs;
+                  this.volumeAccum = 0;
+                  const basePos = this.engine.position();
+                  this.seekBaseMs = basePos > 0 ? basePos : this.positionMs;
                   this.gestureMode = '';
                 })
                 .onActionUpdate((event: GestureEvent) => {
@@ -364,10 +379,19 @@ export struct PlayerPage {
                           console.warn(`调节亮度失败: ${err.message}`);
                         });
                       }
-                    } else if (dyStep <= -8) {
-                      this.volume.increase();
-                    } else if (dyStep >= 8) {
-                      this.volume.decrease();
+                    } else {
+                      // Accumulate vertical travel so slow drags still step the
+                      // volume; one 10% step per 8vp, leftover carries forward.
+                      this.volumeAccum += dyStep;
+                      while (Math.abs(this.volumeAccum) >= 8) {
+                        if (this.volumeAccum > 0) {
+                          this.volume.decrease();
+                          this.volumeAccum -= 8;
+                        } else {
+                          this.volume.increase();
+                          this.volumeAccum += 8;
+                        }
+                      }
                     }
                   }
                 })
@@ -375,6 +399,7 @@ export struct PlayerPage {
                   const commit = !this.locked && this.gestureMode === 'seek';
                   this.gestureMode = '';
                   this.isDragging = false;
+                  this.volumeAccum = 0;
                   if (commit) {
                     this.engine.seek(this.positionMs).catch((err: Error) => {
                       console.warn(`seek 失败: ${err.message}`);
@@ -384,6 +409,7 @@ export struct PlayerPage {
                 .onActionCancel(() => {
                   this.gestureMode = '';
                   this.isDragging = false;
+                  this.volumeAccum = 0;
                 }),
               // Long-press temporarily plays at 2x; releasing restores the
               // speed chosen from the controls.

@@ -85,6 +85,17 @@ export class Libsmb2Adapter implements SmbClient {
     };
   }
 
+  async listShares(): Promise<string[]> {
+    const raw = await this.requireClient().listShares();
+    const names: string[] = [];
+    for (const item of raw) {
+      if (item.name !== '') {
+        names.push(item.name);
+      }
+    }
+    return names;
+  }
+
   async remove(path: string): Promise<void> {
     await this.requireClient().unlink(this.full(path));
   }

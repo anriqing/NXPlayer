@@ -188,6 +188,23 @@ export class PlayerEngine {
     }
   }
 
+  async seekAccurate(ms: number): Promise<void> {
+    const player = this.player;
+    if (player === undefined) {
+      return;
+    }
+    const state = player.state;
+    if (state !== 'prepared' && state !== 'playing' && state !== 'paused' &&
+      state !== 'completed') {
+      return;
+    }
+    try {
+      await player.seek(ms, media.SeekMode.SEEK_CLOSEST);
+    } catch (err) {
+      console.warn(`精确 seek 失败: ${(err as BusinessError).message}`);
+    }
+  }
+
   // API 26 exposes setPlaybackRate(rate: number) for arbitrary speeds;
   // setPlaybackSpeed does not exist on this SDK's AVPlayer.
   // `rate` is a playback speed multiplier (1.0 is normal speed), clamped to the

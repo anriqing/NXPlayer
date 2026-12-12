@@ -24,6 +24,14 @@ import playbackPrefsStoreTest from './PlaybackPrefsStore.test';
 import queueStoreTest from './QueueStore.test';
 import scanPolicyTest from './ScanPolicy.test';
 import themeResolveTest from './ThemeResolve.test';
+import mdnsDedupeTest from './MdnsDedupe.test';
+import reconnectPolicyTest from './ReconnectPolicy.test';
+import pinyinSearchTest from './PinyinSearch.test';
+import searchTextIndexTest from './SearchTextIndex.test';
+import searchHistoryStoreTest from './SearchHistoryStore.test';
+import chapterProbeTest from './ChapterProbe.test';
+import timecodeTest from './Timecode.test';
+import capturePlanTest from './CapturePlan.test';
 
 export default function testsuite() {
   smokeTest();
@@ -52,4 +60,12 @@ export default function testsuite() {
   queueStoreTest();
   scanPolicyTest();
   themeResolveTest();
+  mdnsDedupeTest();
+  reconnectPolicyTest();
+  pinyinSearchTest();
+  searchTextIndexTest();
+  searchHistoryStoreTest();
+  chapterProbeTest();
+  timecodeTest();
+  capturePlanTest();
 }

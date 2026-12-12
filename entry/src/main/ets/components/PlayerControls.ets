@@ -132,7 +132,8 @@ export struct PlayerControls {
             ForEach(this.speedOptions, (value: number) => {
               Button(speedLabel(value))
                 .fontSize(13)
-                .backgroundColor(Math.abs(this.currentSpeed - value) < 0.001 ? '#22AA77' : '#33FFFFFF')
+                .backgroundColor(Math.abs(this.currentSpeed - value) < 0.001 ? '#E08A2E' : '#33FFFFFF')
+                .fontColor(Math.abs(this.currentSpeed - value) < 0.001 ? '#1E222B' : Color.White)
                 .margin(4)
                 .onClick(() => {
                   this.showSpeedMenu = false;
@@ -195,9 +196,9 @@ export struct PlayerControls {
             () => this.onSeekBy(-this.seekStepMs))
           Button({ type: ButtonType.Circle }) {
             Image(this.playing ? $r('app.media.ic_pause') : $r('app.media.ic_play'))
-              .width(30).height(30).fillColor(Color.White)
+              .width(30).height(30).fillColor('#1E222B')
           }
-          .width(56).height(56).backgroundColor('#CC22AA77')
+          .width(56).height(56).backgroundColor('#E08A2E')
           .onClick(() => this.onTogglePlay())
           this.iconButton($r('app.media.ic_forward'), true, () => this.onSeekBy(this.seekStepMs),
             () => this.onSeekBy(this.seekStepMs))

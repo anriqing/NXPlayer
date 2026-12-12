@@ -70,6 +70,11 @@ export interface HistoryEntry {
   updatedAt: number;
 }
 
+export interface Chapter {
+  startMs: number;
+  title: string;
+}
+
 export interface ScanResult {
   entries: MediaItem[];
   truncated: boolean;

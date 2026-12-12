@@ -1,6 +1,7 @@
 import { RecentEntry, Source } from '../../model/Types';
 import { RecentIndexStore } from './RecentIndexStore';
 import { matchEntries, SearchHit, SearchOptions } from '../../utils/SearchMatch';
+import { PinyinText } from '../../utils/PinyinService';
 
 // Reads every enabled source's recent index and delegates matching to the pure
 // SearchMatch module. Indexes are the same all-file corpus the Recent page
@@ -12,10 +13,7 @@ export class SearchService {
     this.store = store;
   }
 
-  search(query: string, sources: Source[], options: SearchOptions): SearchHit[] {
-    if (query.trim() === '') {
-      return [];
-    }
+  collect(sources: Source[]): RecentEntry[] {
     const all: RecentEntry[] = [];
     for (const source of sources) {
       if (!source.enabled || !source.baselineDone) {
@@ -29,7 +27,15 @@ export class SearchService {
         all.push(entry);
       }
     }
-    return matchEntries(all, query, options);
+    return all;
+  }
+
+  search(query: string, sources: Source[], options: SearchOptions,
+    text?: Map<string, PinyinText>): SearchHit[] {
+    if (query.trim() === '' && options.filters === undefined) {
+      return [];
+    }
+    return matchEntries(this.collect(sources), query, options, text);
   }
 
   unscanned(sources: Source[]): Source[] {

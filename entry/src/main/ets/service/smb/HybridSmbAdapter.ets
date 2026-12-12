@@ -132,6 +132,10 @@ export class HybridSmbAdapter implements SmbClient {
     return this.meta.stat(path);
   }
 
+  async listShares(): Promise<string[]> {
+    return this.meta.listShares();
+  }
+
   async remove(path: string): Promise<void> {
     await this.meta.remove(path);
   }

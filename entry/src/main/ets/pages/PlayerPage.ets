@@ -13,6 +13,10 @@ import { PlayerControls } from '../components/PlayerControls';
 import { PlayerOsd } from '../components/PlayerOsd';
 import { SpeedDialog } from '../components/SpeedDialog';
 import { MediaInfoSheet } from '../components/MediaInfoSheet';
+import { ChapterSheet } from '../components/ChapterSheet';
+import { TimecodeDialog } from '../components/TimecodeDialog';
+import { CaptureService, CaptureToken } from '../service/media/CaptureService';
+import { Chapter } from '../model/Types';
 import { ProgressStore, shouldResume } from '../service/play/ProgressStore';
 import { QueueItem } from '../service/play/PlaybackQueue';
 import { PreviewSession } from '../service/thumb/PreviewStripService';
@@ -20,6 +24,7 @@ import { MediaItem } from '../model/Types';
 import { Limits } from '../common/Constants';
 import { TimeFormat } from '../utils/TimeFormat';
 import { PlayerOrientation } from '../service/library/AppSettings';
+import { shouldReconnect, reconnectDelayMs } from '../service/play/ReconnectPolicy';
 import { pasteboard } from '@kit.BasicServicesKit';
 
 interface ClickEventWithPropagation extends ClickEvent {
@@ -54,6 +59,10 @@ export struct PlayerPage {
   @State osdText: string = '';
   @State osdPercent: number = -1;
   @State buffering: boolean = false;
+  @State reconnecting: boolean = false;
+  @State reconnectText: string = '';
+  private reconnectAttempt: number = 0;
+  private reconnectTimer: number = -1;
   @State orientationMode: PlayerOrientation = 'auto';
   @State videoWidth: number = 0;
   @State videoHeight: number = 0;
@@ -65,6 +74,16 @@ export struct PlayerPage {
   @State infoContainer: string = '';
   @State infoVideoCodec: string = '';
   @State infoAudioCodec: string = '';
+  @State chapterVisible: boolean = false;
+  @State chapterLoading: boolean = false;
+  @State chapters: Chapter[] = [];
+  @State timecodeVisible: boolean = false;
+  @State frameStepMode: boolean = false;
+  @State capturing: boolean = false;
+  @State captureText: string = '';
+  @State captureProgress: number = 0;
+  @State captureTotal: number = 1;
+  private captureToken: CaptureToken = new CaptureToken();
   @StorageProp('windowWidthVp') windowWidth: number = 360;
   private engine: PlayerEngine = new PlayerEngine();
   private volume: VolumeController = new VolumeController((v: number) => this.engine.setVolume(v));
@@ -212,6 +231,10 @@ export struct PlayerPage {
             this.playing = true;
             this.playbackStarted = true;
             this.buffering = false;
+            this.reconnectAttempt = 0;
+            this.reconnecting = false;
+            this.reconnectText = '';
+            this.error = '';
             AppContext.thumb.setPlayerPlaying(true);
             AppContext.preview.setPlayerPlaying(true);
             AppContext.scan.setPlaybackActive(true);
@@ -226,7 +249,7 @@ export struct PlayerPage {
             AppContext.preview.setPlayerPlaying(false);
             AppContext.scan.setPlaybackActive(false);
             this.clearControlsTimer();
-            if (this.error === '') {
+            if (this.error === '' && !this.reconnecting) {
               this.error = this.playbackStarted ? '播放中断：网络或文件不可用' : '无法播放';
             }
           } else if (state === 'paused' || state === 'completed' || state === 'released') {
@@ -259,12 +282,21 @@ export struct PlayerPage {
             this.refineError();
             return;
           }
-          // Any other error interrupts playback: stop the UI and let the
-          // retry/back overlay appear (a mid-playback drop is typically network
-          // or the underlying file going away).
+          // Any other error interrupts playback. A mid-playback drop is usually
+          // the network, so retry a bounded number of times before surfacing
+          // the error overlay.
           this.playing = false;
+          this.buffering = false;
           AppContext.thumb.setPlayerPlaying(false);
           AppContext.preview.setPlayerPlaying(false);
+          AppContext.scan.setPlaybackActive(false);
+          if (shouldReconnect(this.reconnectAttempt, this.playbackStarted, code)) {
+            this.reconnectAttempt += 1;
+            this.scheduleReconnect();
+            return;
+          }
+          this.reconnecting = false;
+          this.reconnectText = '';
           this.error = this.playbackStarted ? '播放中断：网络或文件不可用' : message;
           if (!this.playbackStarted) {
             this.refineError();
@@ -306,7 +338,14 @@ export struct PlayerPage {
       this.setKeepScreenOn(true);
     } catch (e) {
       if (!this.disposed) {
-        this.error = `无法打开视频：${(e as Error).message}`;
+        if (shouldReconnect(this.reconnectAttempt, this.playbackStarted, 0)) {
+          this.reconnectAttempt += 1;
+          this.scheduleReconnect();
+        } else {
+          this.reconnecting = false;
+          this.reconnectText = '';
+          this.error = `无法打开视频：${(e as Error).message}`;
+        }
       }
       const target = this.currentTarget;
       this.currentTarget = undefined;
@@ -490,6 +529,9 @@ export struct PlayerPage {
     this.restartPending = false;
     this.playbackStarted = false;
     this.error = '';
+    this.chapters = [];
+    this.chapterVisible = false;
+    this.frameStepMode = false;
     const target = this.currentTarget;
     this.currentTarget = undefined;
     try {
@@ -566,6 +608,13 @@ export struct PlayerPage {
     this.cancelPreview();
     this.windowService.restore();
     this.clearOsdTimer();
+    if (this.reconnectTimer >= 0) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = -1;
+    }
+    this.reconnecting = false;
+    this.frameStepMode = false;
+    this.captureToken.cancel();
     AppContext.scan.setPlaybackActive(false);
     AppContext.thumb.setPlayerPlaying(false);
     AppContext.preview.setPlayerPlaying(false);
@@ -1094,6 +1143,32 @@ export struct PlayerPage {
     });
   }
 
+  private scheduleReconnect(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.error = '';
+    this.reconnecting = true;
+    this.reconnectText = `连接异常，正在重连（${this.reconnectAttempt}/2）`;
+    this.saveProgress(true);
+    if (this.reconnectTimer >= 0) {
+      clearTimeout(this.reconnectTimer);
+    }
+    const delay = reconnectDelayMs(this.reconnectAttempt);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = -1;
+      if (this.disposed) {
+        this.reconnecting = false;
+        return;
+      }
+      this.retryPlaybackAsync().catch((err: Error) => {
+        console.warn(`自动重连失败: ${err.message}`);
+        this.reconnecting = false;
+        this.error = '重连失败，请检查网络后重试';
+      });
+    }, delay);
+  }
+
   private clearOsdTimer(): void {
     if (this.osdTimer >= 0) {
       clearTimeout(this.osdTimer);
@@ -1228,6 +1303,132 @@ export struct PlayerPage {
     this.pathStack.pushPath({ name: Routes.SETTINGS_GENERAL });
   }
 
+  private async openChapters(): Promise<void> {
+    if (this.source === undefined) {
+      return;
+    }
+    this.chapterVisible = true;
+    if (this.chapters.length > 0) {
+      return;
+    }
+    this.chapterLoading = true;
+    try {
+      this.chapters = await AppContext.chapters.probe(this.params.sourceId, this.source,
+        this.params.path, this.fileSize);
+    } catch (e) {
+      this.chapters = [];
+    } finally {
+      this.chapterLoading = false;
+    }
+  }
+
+  private currentChapterIndex(): number {
+    let index = -1;
+    for (let i = 0; i < this.chapters.length; i++) {
+      if (this.positionMs >= this.chapters[i].startMs) {
+        index = i;
+      } else {
+        break;
+      }
+    }
+    return index;
+  }
+
+  private seekToChapter(ms: number): void {
+    this.engine.seekAccurate(ms).catch((err: Error) => {
+      console.warn(`章节跳转失败: ${err.message}`);
+    });
+    this.positionMs = ms;
+    this.showOsd('seek', TimeFormat.duration(ms), -1, 800);
+  }
+
+  private seekToTimecode(ms: number): void {
+    this.timecodeVisible = false;
+    this.engine.seekAccurate(ms).catch((err: Error) => {
+      console.warn(`时间码跳转失败: ${err.message}`);
+    });
+    this.positionMs = ms;
+    this.showOsd('seek', TimeFormat.duration(ms), -1, 800);
+  }
+
+  private toggleFrameStep(): void {
+    this.frameStepMode = !this.frameStepMode;
+    if (this.frameStepMode) {
+      this.engine.pause();
+      this.showControls = true;
+      this.clearControlsTimer();
+    }
+  }
+
+  private frameStep(delta: number): void {
+    const current = this.engine.position();
+    const max = this.durationMs > 0 ? this.durationMs : current;
+    const next = Math.max(0, Math.min(max, current + delta));
+    this.engine.seekAccurate(next).catch((err: Error) => {
+      console.warn(`逐帧失败: ${err.message}`);
+    });
+    this.positionMs = next;
+    this.showOsd('seek', TimeFormat.duration(next), -1, 700);
+  }
+
+  private async screenshot(): Promise<void> {
+    const source = this.source;
+    if (source === undefined) {
+      return;
+    }
+    await this.windowService.exitImmersive();
+    try {
+      const saved = await AppContext.capture.captureScreenshot(source, this.params.path,
+        this.positionMs, this.basename(this.params.path));
+      this.getUIContext().getPromptAction().showToast({
+        message: saved ? '截图已保存' : '已取消'
+      });
+    } catch (err) {
+      console.warn(`截图失败: ${(err as Error).message}`);
+      this.getUIContext().getPromptAction().showToast({ message: '截图失败' });
+    } finally {
+      await this.windowService.enterImmersive();
+    }
+  }
+
+  private async makeGif(): Promise<void> {
+    const source = this.source;
+    if (source === undefined || this.capturing) {
+      return;
+    }
+    this.capturing = true;
+    const wasPlaying = this.playing;
+    if (wasPlaying) {
+      this.engine.pause();
+    }
+    this.captureToken = new CaptureToken();
+    this.captureText = '正在生成 GIF';
+    this.captureProgress = 0;
+    this.captureTotal = CaptureService.GIF_MAX_FRAMES;
+    await this.windowService.exitImmersive();
+    try {
+      const saved = await AppContext.capture.captureGif(source, this.params.path,
+        this.positionMs, this.durationMs, this.basename(this.params.path),
+        (done: number, total: number) => {
+          this.captureProgress = done;
+          this.captureTotal = total;
+          this.captureText = `GIF ${done}/${total}`;
+        }, this.captureToken);
+      this.getUIContext().getPromptAction().showToast({
+        message: saved ? 'GIF 已保存' : '已取消'
+      });
+    } catch (e) {
+      console.warn(`GIF 生成失败: ${(e as Error).message}`);
+      this.getUIContext().getPromptAction().showToast({ message: 'GIF 生成失败' });
+    } finally {
+      this.capturing = false;
+      await this.windowService.enterImmersive();
+      if (wasPlaying && !this.disposed) {
+        this.engine.play();
+      }
+    }
+  }
+
   private moveQueueItem(index: number, delta: number): void {
     const target = index + delta;
     if (target < 0 || target >= this.queueItems.length) {
@@ -1242,7 +1443,7 @@ export struct PlayerPage {
     const result = await this.getUIContext().getPromptAction().showDialog({
       title: '清空播放队列',
       message: '当前播放不受影响，队列中的其余条目将被移除。',
-      buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: '#CC3333' }]
+      buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: '#E5675C' }]
     });
     if (result.index !== 1) {
       return;
@@ -1320,6 +1521,7 @@ export struct PlayerPage {
             onBack: () => this.pathStack.pop(),
             onTogglePlay: () => {
               this.touchControls();
+              this.frameStepMode = false;
               // `playing` is derived from AVPlayer stateChange events; just
               // issue the command and let the engine state drive the icon.
               if (this.playing) {
@@ -1415,6 +1617,32 @@ export struct PlayerPage {
               this.showMore = false;
               this.openGlobalSettings();
             })
+            Button('章节').width('100%').onClick(() => {
+              this.showMore = false;
+              this.openChapters().catch((err: Error) => {
+                console.warn(`打开章节失败: ${err.message}`);
+              });
+            })
+            Button('跳转到时间').width('100%').onClick(() => {
+              this.showMore = false;
+              this.timecodeVisible = true;
+            })
+            Button(this.frameStepMode ? '退出逐帧' : '逐帧模式').width('100%').onClick(() => {
+              this.showMore = false;
+              this.toggleFrameStep();
+            })
+            Button('截图').width('100%').onClick(() => {
+              this.showMore = false;
+              this.screenshot().catch((err: Error) => {
+                console.warn(`截图失败: ${err.message}`);
+              });
+            })
+            Button('生成 GIF（3 秒）').width('100%').onClick(() => {
+              this.showMore = false;
+              this.makeGif().catch((err: Error) => {
+                console.warn(`生成 GIF 失败: ${err.message}`);
+              });
+            })
             Button('用当前画面作封面').width('100%').onClick(() => {
               this.showMore = false;
               this.setCoverFromCurrent().catch((err: Error) => {
@@ -1473,7 +1701,7 @@ export struct PlayerPage {
                     Text(item.name).fontSize(13).fontColor(Color.White).maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                     if (index === AppContext.queue.currentIndex()) {
-                      Text('播放中').fontSize(10).fontColor('#2a7')
+                      Text('播放中').fontSize(10).fontColor('#E08A2E')
                     }
                     Button('↑').fontSize(10).height(22).backgroundColor('#33FFFFFF')
                       .enabled(index > 0)
@@ -1536,7 +1764,18 @@ export struct PlayerPage {
           .position({ x: '10%', y: '20%' })
         }
 
-        if (this.buffering) {
+        if (this.reconnecting) {
+          Column({ space: 10 }) {
+            LoadingProgress().width(40).height(40).color(Color.White)
+            Text(this.reconnectText).fontSize(14).fontColor(Color.White)
+          }
+          .width('100%').height('100%')
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor('#33000000')
+          .hitTestBehavior(HitTestMode.None)
+        }
+
+        if (this.buffering && !this.reconnecting) {
           Column() {
             LoadingProgress().width(40).height(40).color(Color.White)
           }
@@ -1596,6 +1835,64 @@ export struct PlayerPage {
               onClose: () => this.infoVisible = false
             })
           }.width('100%').height('100%').alignContent(Alignment.Center)
+        }
+
+        if (this.frameStepMode) {
+          Row({ space: 12 }) {
+            Button('« 上一帧').onClick(() => this.frameStep(-33))
+            Text(TimeFormat.duration(this.positionMs)).fontSize(13).fontColor(Color.White)
+            Button('下一帧 »').onClick(() => this.frameStep(33))
+            Button('退出').onClick(() => this.frameStepMode = false)
+          }
+          .padding(10)
+          .backgroundColor('#CC000000')
+          .borderRadius(10)
+          .position({ x: '24%', y: '76%' })
+        }
+
+        if (this.chapterVisible) {
+          Stack() {
+            Column()
+              .width('100%').height('100%').backgroundColor('#66000000')
+              .onClick(() => this.chapterVisible = false)
+            ChapterSheet({
+              chapters: this.chapters,
+              currentIndex: this.currentChapterIndex(),
+              loading: this.chapterLoading,
+              onSeek: (ms: number) => this.seekToChapter(ms),
+              onClose: () => this.chapterVisible = false
+            })
+          }.width('100%').height('100%').alignContent(Alignment.Center)
+        }
+
+        if (this.timecodeVisible) {
+          Stack() {
+            Column()
+              .width('100%').height('100%').backgroundColor('#66000000')
+              .onClick(() => this.timecodeVisible = false)
+            TimecodeDialog({
+              show: $timecodeVisible,
+              durationMs: this.durationMs,
+              onConfirm: (ms: number) => this.seekToTimecode(ms),
+              onCancel: () => this.timecodeVisible = false
+            })
+          }.width('100%').height('100%').alignContent(Alignment.Center)
+        }
+
+        if (this.capturing) {
+          Column({ space: 10 }) {
+            Text(this.captureText).fontSize(14).fontColor(Color.White)
+            Progress({
+              value: this.captureProgress,
+              total: Math.max(1, this.captureTotal),
+              type: ProgressType.Linear
+            }).width(220).color('#E08A2E')
+            Button('取消').onClick(() => this.captureToken.cancel())
+          }
+          .padding(16)
+          .backgroundColor('#CC000000')
+          .borderRadius(12)
+          .position({ x: '36%', y: '40%' })
         }
       }.width('100%').height('100%').backgroundColor(Color.Black)
     }

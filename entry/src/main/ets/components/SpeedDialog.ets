@@ -24,7 +24,7 @@ export struct SpeedDialog {
     Column({ space: 12 }) {
       Text('播放速度').fontSize(18).fontWeight(FontWeight.Bold)
         .fontColor(AppTheme.colors(this.isDark).textPrimary)
-      Text(this.label(this.value)).fontSize(24).fontColor('#22AA77')
+      Text(this.label(this.value)).fontSize(24).fontColor(AppTheme.colors(this.isDark).accent)
       Slider({
         value: this.value,
         min: AppSettings.MIN_SPEED,
@@ -40,9 +40,9 @@ export struct SpeedDialog {
           Button(this.label(speed))
             .fontSize(12)
             .margin(4)
-            .backgroundColor(Math.abs(this.value - speed) < 0.001 ? '#22AA77'
+            .backgroundColor(Math.abs(this.value - speed) < 0.001 ? AppTheme.colors(this.isDark).accent
               : AppTheme.colors(this.isDark).surfaceAlt)
-            .fontColor(Math.abs(this.value - speed) < 0.001 ? Color.White
+            .fontColor(Math.abs(this.value - speed) < 0.001 ? AppTheme.colors(this.isDark).onAccent
               : AppTheme.colors(this.isDark).textPrimary)
             .onClick(() => this.value = speed)
         }, (speed: number) => `${speed}`)

@@ -48,7 +48,7 @@ export struct ContinueCard {
             total: 100,
             type: ProgressType.Linear
           })
-            .width('100%').height(3).color('#22AA77')
+            .width('100%').height(3).color(AppTheme.colors(this.isDark).accent)
         }.width('100%').height('100%')
       }
       .width(220).height(124)

@@ -113,6 +113,39 @@ export class FrameExtractor {
     }
   }
 
+  static async frameOriginal(target: PlaybackTarget, positionMs: number): Promise<image.PixelMap> {
+    return FrameExtractor.frame(target, positionMs, Number.MAX_SAFE_INTEGER,
+      Number.MAX_SAFE_INTEGER);
+  }
+
+  // Extracts a bounded sequence of frames, one at a time. Cancellation is checked
+  // between frames so a user can stop a GIF without waiting for all of them.
+  static async frameSequence(target: PlaybackTarget, startMs: number, intervalMs: number,
+    count: number, maxSide: number, isCancelled: () => boolean,
+    onFrame: (index: number) => void): Promise<image.PixelMap[]> {
+    const frames: image.PixelMap[] = [];
+    try {
+      for (let i = 0; i < count; i++) {
+        if (isCancelled()) {
+          break;
+        }
+        frames.push(await FrameExtractor.frame(target, startMs + i * intervalMs,
+          maxSide, maxSide));
+        onFrame(i + 1);
+      }
+      return frames;
+    } catch (e) {
+      for (const frame of frames) {
+        try {
+          await frame.release();
+        } catch (releaseErr) {
+          // Best effort; the original error is what the caller needs.
+        }
+      }
+      throw e as Error;
+    }
+  }
+
   // 10% into the video, capped at 5 minutes; 0 when the duration is unknown.
   static defaultPosition(durationMs: number): number {
     if (durationMs <= 0) {

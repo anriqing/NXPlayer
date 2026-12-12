@@ -6,6 +6,7 @@ import smbExtractorTest from './SmbExtractor.test';
 import smbSpikeTest from './SmbSpike.test';
 import sourceStoreTest from './SourceStore.test';
 import localFileOpsTest from './LocalFileOps.test';
+import searchDeviceTest from './SearchDevice.test';
 
 export default function testsuite() {
   atomicJsonFileTest();
@@ -16,4 +17,5 @@ export default function testsuite() {
   smbSpikeTest();
   sourceStoreTest();
   localFileOpsTest();
+  searchDeviceTest();
 }

@@ -58,7 +58,10 @@ export class SourceStore {
   }
 
   async addSmb(label: string, server: SmbServer): Promise<Source> {
-    const id = await sha1Hex(`smb:${server.host}:${server.port}/${server.share}/${server.rootPath}`);
+    const domainSuffix = server.domain !== undefined && server.domain !== ''
+      ? `@${server.domain}` : '';
+    const id = await sha1Hex(
+      `smb:${server.host}:${server.port}/${server.share}/${server.rootPath}${domainSuffix}`);
     const existing = this.get(id);
     if (existing !== undefined) {
       existing.smb = server;

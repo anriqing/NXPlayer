@@ -190,30 +190,51 @@ export struct SourcesPage {
   // leaving a dead source in the list. The candidate id must match what
   // SourceStore.addSmb will derive (same stable-id inputs).
   private async saveSmb(label: string, server: SmbServer, user: string,
-    password: string): Promise<void> {
-    try {
-      await SmbProbe.test(server, user, password);
-    } catch (e) {
-      // Never surface the underlying error text here: it can echo credentials.
-      throw new Error('连接失败，请检查主机、共享名与账号密码');
+    password: string, shares: string[], domain: string): Promise<void> {
+    const baseLabel = label.trim() === '' ? server.host : label.trim();
+    // Validate every share before persisting anything, so one bad share cannot
+    // leave a half-added multi-share selection behind.
+    for (const share of shares) {
+      const probeServer: SmbServer = {
+        host: server.host,
+        port: server.port,
+        share: share,
+        rootPath: server.rootPath,
+        domain: domain
+      };
+      try {
+        await SmbProbe.test(probeServer, user, password, domain);
+      } catch (e) {
+        throw new Error(`连接共享 ${share} 失败，请检查账号权限`);
+      }
     }
-    const source = await AppContext.sourceStore.addSmb(label, server);
-    if (user !== '') {
-      await AppContext.credentials.put(source.id, { user: user, password: password, domain: '' });
-    }
-    // A successful test clears any stale failure badge for this id.
-    if (this.sourceErrors.includes(source.id)) {
-      this.sourceErrors = this.sourceErrors.filter((sid: string) => sid !== source.id);
+    for (const share of shares) {
+      const target: SmbServer = {
+        host: server.host,
+        port: server.port,
+        share: share,
+        rootPath: server.rootPath,
+        domain: domain
+      };
+      const shareLabel = shares.length > 1 ? `${baseLabel}-${share}` : baseLabel;
+      const source = await AppContext.sourceStore.addSmb(shareLabel, target);
+      if (user !== '' || password !== '' || domain !== '') {
+        await AppContext.credentials.put(source.id,
+          { user: user, password: password, domain: domain });
+      }
+      if (this.sourceErrors.includes(source.id)) {
+        this.sourceErrors = this.sourceErrors.filter((sid: string) => sid !== source.id);
+      }
+      AppContext.scan.scanSourceNow(source.id);
     }
     this.sources = AppContext.sourceStore.list();
-    AppContext.scan.scanSourceNow(source.id);
   }
 
   private async confirmDelete(id: string, label: string): Promise<void> {
     const result = await this.getUIContext().getPromptAction().showDialog({
       title: '删除来源',
       message: `删除“${label}”？将同时清除凭据、缓存、播放历史、收藏与封面，且不可撤销。`,
-      buttons: [{ text: '取消', color: '#666666' }, { text: '删除', color: '#CC3333' }]
+      buttons: [{ text: '取消', color: '#666666' }, { text: '删除', color: this.colors().danger }]
     });
     if (result.index !== 1) {
       return;
@@ -240,14 +261,19 @@ export struct SourcesPage {
 
         Row({ space: 8 }) {
           Button('搜索').fontSize(12).height(28)
+            .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.SEARCH }))
           Button('收藏').fontSize(12).height(28)
+            .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.FAVORITES }))
           Button('历史').fontSize(12).height(28)
+            .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.HISTORY }))
           Button('最近添加').fontSize(12).height(28)
+            .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.RECENT }))
           Button('设置').fontSize(12).height(28)
+            .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.SETTINGS_GENERAL }))
         }
         .width('100%')
@@ -258,7 +284,7 @@ export struct SourcesPage {
             ? `扫描中：${this.scanLabel}（${this.scanCount}）`
             : this.scanFailed ? '部分来源扫描失败' : '扫描未完成')
             .fontSize(11)
-            .fontColor(this.scanFailed ? '#C33' : '#AA7700')
+            .fontColor(this.scanFailed ? this.colors().danger : this.colors().textSecondary)
             .width('100%')
             .padding({ left: 16, right: 16, bottom: 6 })
         }
@@ -268,6 +294,7 @@ export struct SourcesPage {
             Text('继续观看').fontSize(16).fontWeight(FontWeight.Bold)
               .fontColor(this.colors().textPrimary).layoutWeight(1)
             Button('全部').fontSize(11).height(24)
+              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().accent)
               .onClick(() => this.pathStack.pushPath({ name: Routes.HISTORY }))
           }.width('100%').padding({ left: 16, right: 16 })
 
@@ -293,6 +320,7 @@ export struct SourcesPage {
             Text('最近添加').fontSize(16).fontWeight(FontWeight.Bold)
               .fontColor(this.colors().textPrimary).layoutWeight(1)
             Button('查看全部').fontSize(11).height(24)
+              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().accent)
               .onClick(() => this.pathStack.pushPath({ name: Routes.RECENT }))
           }.width('100%').padding({ left: 16, right: 16, top: 4 })
 
@@ -327,27 +355,25 @@ export struct SourcesPage {
                 Row({ space: 12 }) {
                   Text(source.type === 'local' ? '📁' : '🖧').fontSize(24)
                   Column({ space: 2 }) {
-                    // Mid-gray reads correctly on both palettes and, unlike a
-                    // theme-derived color, still paints when the row was
-                    // created before the theme value reached this subtree.
-                    Text(source.label).fontSize(16).fontColor('#B8B8B8')
+                    Text(source.label).fontSize(16)
+                      .fontColor(this.colors().textPrimary)
                     Text(source.type === 'local' ? '本地目录'
                       : `SMB · ${source.smb?.host ?? ''}`)
-                      .fontSize(12).fontColor('#8A8A8A')
+                      .fontSize(12).fontColor(this.colors().textSecondary)
                   }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
                   if (!source.enabled) {
-                    Text('已禁用').fontSize(12).fontColor('#c33')
+                    Text('已禁用').fontSize(12).fontColor(this.colors().danger)
                   }
                   if (this.sourceErrors.includes(source.id)) {
-                    Text('连接失败').fontSize(12).fontColor('#c33')
+                    Text('连接失败').fontSize(12).fontColor(this.colors().danger)
                   }
                   Button('删除')
                     .fontSize(12)
                     .height(28)
-                    .backgroundColor('#f2f2f2')
-                    .fontColor('#c33')
+                    .backgroundColor(this.colors().surfaceAlt)
+                    .fontColor(this.colors().danger)
                     .hitTestBehavior(HitTestMode.Block)
                     .onClick((event: ClickEvent) => {
                       const ev = event as ClickEventWithPropagation;
@@ -388,8 +414,12 @@ export struct SourcesPage {
         Column() {
           SourceEditDialog({
             show: $showEdit,
+            onListShares: (server: SmbServer, user: string, password: string,
+              domain: string): Promise<string[]> =>
+              SmbProbe.listShares(server, user, password, domain),
             onSave: async (label: string, uri: string, server: SmbServer | undefined,
-              user: string, password: string): Promise<void> => {
+              user: string, password: string, shares: string[],
+              domain: string): Promise<void> => {
               if (server === undefined) {
                 try {
                   await this.saveLocal(label, uri);
@@ -401,7 +431,7 @@ export struct SourcesPage {
               }
               // SMB failures propagate so SourceEditDialog can keep the form
               // open and show the reason instead of silently closing.
-              await this.saveSmb(label, server, user, password);
+              await this.saveSmb(label, server, user, password, shares, domain);
             }
           })
         }

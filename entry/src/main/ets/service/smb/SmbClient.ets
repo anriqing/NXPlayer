@@ -21,6 +21,7 @@ export interface SmbClient {
   connect(server: Source): Promise<void>;
   list(path: string): Promise<SmbEntry[]>;
   stat(path: string): Promise<SmbEntry>;
+  listShares(): Promise<string[]>;
   remove(path: string): Promise<void>;
   rename(path: string, newName: string): Promise<void>;
   open(path: string): Promise<number>;

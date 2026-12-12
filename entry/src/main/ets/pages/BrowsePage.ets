@@ -15,6 +15,7 @@ import { SortMode, filterMediaItems, sortMediaItems } from '../utils/MediaSort';
 import { QueueItem } from '../service/play/PlaybackQueue';
 import { FileType } from '../utils/FileType';
 import { mediaKey } from '../common/MediaKeys';
+import { matchesMediaItem } from '../utils/SearchMatch';
 import { ratioOf, isFinished, remainingLabel } from '../utils/WatchProgress';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
@@ -41,6 +42,8 @@ export struct BrowsePage {
   @State onlyPlayable: boolean = false;
   @State selecting: boolean = false;
   @State selected: string[] = [];
+  @State searchOpen: boolean = false;
+  @State localQuery: string = '';
   @State actionsItem: MediaItem | undefined = undefined;
   @State renameItem: MediaItem | undefined = undefined;
   @State renameVisible: boolean = false;
@@ -56,6 +59,7 @@ export struct BrowsePage {
   @StorageProp('isDark') isDark: boolean = false;
 
   private source: MediaSource | undefined = undefined;
+  private retriedLoad: boolean = false;
 
   private colors(): ThemeColors {
     return AppTheme.colors(this.isDark);
@@ -155,7 +159,22 @@ export struct BrowsePage {
       this.rebuildDisplay();
       this.loadNewPaths(source);
       this.clearSourceError();
+      this.retriedLoad = false;
     } catch (e) {
+      if (source.type === 'smb' && !this.retriedLoad) {
+        this.retriedLoad = true;
+        try {
+          MediaSourceFactory.drop(source.id);
+          await SmbClientFactory.drop(source.id);
+          this.source = undefined;
+          await new Promise<void>((resolve) => setTimeout(resolve, 800));
+          await this.load(false);
+          this.retriedLoad = false;
+          return;
+        } catch (retryErr) {
+          console.warn(`列表自动重连失败: ${(retryErr as Error).message}`);
+        }
+      }
       this.error = `加载失败：${(e as Error).message}`;
       this.markSourceError();
     } finally {
@@ -234,7 +253,11 @@ export struct BrowsePage {
   }
 
   private rebuildDisplay(): void {
-    this.display = sortMediaItems(filterMediaItems(this.items, this.onlyPlayable), this.sortMode);
+    let list = filterMediaItems(this.items, this.onlyPlayable);
+    if (this.localQuery.trim() !== '') {
+      list = list.filter((item: MediaItem) => matchesMediaItem(item, this.localQuery));
+    }
+    this.display = sortMediaItems(list, this.sortMode);
   }
 
   private fillDurations(): void {
@@ -358,7 +381,7 @@ export struct BrowsePage {
     const result = await this.getUIContext().getPromptAction().showDialog({
       title: '删除文件',
       message: message,
-      buttons: [{ text: '取消', color: '#666666' }, { text: '删除', color: '#CC3333' }]
+      buttons: [{ text: '取消', color: '#666666' }, { text: '删除', color: this.colors().danger }]
     });
     if (result.index !== 1) {
       return;
@@ -666,9 +689,28 @@ export struct BrowsePage {
               AppContext.settings.setBrowseGridView(this.grid);
               AppContext.settings.save();
             })
+            Button('搜索').fontSize(12).onClick(() => this.searchOpen = !this.searchOpen)
             Button('多选').fontSize(12).onClick(() => this.selecting = true)
           }
         }.width('100%').padding(12)
+
+        if (this.searchOpen) {
+          Row({ space: 8 }) {
+            TextInput({ text: this.localQuery, placeholder: '在当前文件夹搜索' })
+              .layoutWeight(1)
+              .onChange((value: string) => {
+                this.localQuery = value;
+                this.rebuildDisplay();
+              })
+            Button('关闭').onClick(() => {
+              this.searchOpen = false;
+              this.localQuery = '';
+              this.rebuildDisplay();
+            })
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, bottom: 8 })
+        }
 
         Refresh({ refreshing: $$this.refreshing }) {
           if (this.loading) {
@@ -720,9 +762,10 @@ export struct BrowsePage {
                 ListItem() {
                   Row({ space: 10 }) {
                     if (this.selecting) {
-                      Text(this.isSelected(item) ? '✓' : '').fontSize(13).fontColor(Color.White)
+                      Text(this.isSelected(item) ? '✓' : '').fontSize(13)
+                        .fontColor(this.colors().onAccent)
                         .width(22).height(22).textAlign(TextAlign.Center)
-                        .backgroundColor(this.isSelected(item) ? '#22AA77' : '#E0E0E0')
+                        .backgroundColor(this.isSelected(item) ? this.colors().accent : this.colors().divider)
                         .borderRadius(11)
                     }
                     Text(item.isDir ? '📁' : '🎬').fontSize(22)
@@ -732,7 +775,7 @@ export struct BrowsePage {
                           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                           .layoutWeight(1)
                         if (this.isNewPath(item)) {
-                          Text('NEW').fontSize(9).fontColor(Color.White).backgroundColor('#2a7')
+                          Text('NEW').fontSize(9).fontColor('#1E222B').backgroundColor('#E08A2E')
                             .padding({ left: 4, right: 4, top: 1, bottom: 1 }).borderRadius(3)
                         }
                       }.width('100%')
@@ -766,7 +809,7 @@ export struct BrowsePage {
           Row({ space: 10 }) {
             Button('全选').layoutWeight(1).onClick(() => this.selectAll())
             Button('收藏').layoutWeight(1).onClick(() => this.favoriteSelected())
-            Button('删除').layoutWeight(1).backgroundColor('#CC3333')
+            Button('删除').layoutWeight(1).backgroundColor(this.colors().danger)
               .onClick(() => this.deleteSelected())
           }
           .width('100%')

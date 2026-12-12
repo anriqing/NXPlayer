@@ -108,13 +108,14 @@ export struct VideoCard {
             .position({ x: this.selectable ? 34 : 6, y: 6 })
         }
         if (this.selectable) {
-          Text(this.selected ? '✓' : '').fontSize(14).fontColor(Color.White)
+          Text(this.selected ? '✓' : '').fontSize(14)
+            .fontColor(AppTheme.colors(this.isDark).onAccent)
             .width(24).height(24).textAlign(TextAlign.Center)
-            .backgroundColor(this.selected ? '#22AA77' : '#66000000')
+            .backgroundColor(this.selected ? AppTheme.colors(this.isDark).accent : '#66000000')
             .borderRadius(12).position({ x: 6, y: 6 })
         }
         if (this.isNew) {
-          Text('NEW').fontSize(10).fontColor(Color.White).backgroundColor('#2a7')
+          Text('NEW').fontSize(10).fontColor('#1E222B').backgroundColor('#E08A2E')
             .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(4)
             .position({ x: '78%', y: 6 })
         }
@@ -137,7 +138,7 @@ export struct VideoCard {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.progressRatio > 0) {
         Progress({ value: this.progressRatio * 100, total: 100, type: ProgressType.Linear })
-          .width('100%').height(3).color('#22AA77').backgroundColor('#33FFFFFF')
+          .width('100%').height(3).color(AppTheme.colors(this.isDark).accent).backgroundColor('#33FFFFFF')
         Text(this.progressLabel).fontSize(10)
           .fontColor(AppTheme.colors(this.isDark).textSecondary).width('100%').maxLines(1)
       }

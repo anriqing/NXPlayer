@@ -77,7 +77,7 @@ export struct HistoryPage {
     const result = await this.getUIContext().getPromptAction().showDialog({
       title: '清空播放历史',
       message: '将清空列表，但不会删除文件或续播位置。',
-      buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: '#CC3333' }]
+      buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: this.colors().danger }]
     });
     if (result.index !== 1) {
       return;

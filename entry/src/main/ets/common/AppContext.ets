@@ -18,6 +18,10 @@ import { PlaybackPrefsStore } from '../service/play/PlaybackPrefsStore';
 import { MediaMetaStore } from '../service/library/MediaMetaStore';
 import { FavoritesStore } from '../service/library/FavoritesStore';
 import { ScanCoordinator } from '../service/library/ScanCoordinator';
+import { SearchTextIndex } from '../service/library/SearchTextIndex';
+import { SearchHistoryStore } from '../service/library/SearchHistoryStore';
+import { ChapterService } from '../service/media/ChapterService';
+import { CaptureService } from '../service/media/CaptureService';
 import { LibraryMutations } from '../service/library/LibraryMutations';
 import { CompatService } from '../service/compat/CompatService';
 import { SearchService } from '../service/library/SearchService';
@@ -43,6 +47,10 @@ export class AppContext {
   static historyStore: HistoryStore = new HistoryStore('');
   static compat: CompatService = new CompatService();
   static search: SearchService = new SearchService();
+  static searchText: SearchTextIndex = new SearchTextIndex('');
+  static searchHistory: SearchHistoryStore = new SearchHistoryStore('');
+  static chapters: ChapterService = new ChapterService();
+  static capture: CaptureService = new CaptureService();
   static queue: PlaybackQueue = new PlaybackQueue();
   static queueStore: QueueStore = new QueueStore('');
   static meta: MediaMetaStore = new MediaMetaStore('');
@@ -127,6 +135,13 @@ export class AppContext {
     AppContext.compat.configure(`${files}/compat.json`);
     AppContext.search = new SearchService();
     AppContext.search.configure(AppContext.recentIndex);
+    AppContext.searchText = new SearchTextIndex(`${files}/search-text.json`);
+    AppContext.searchText.load();
+    AppContext.searchHistory = new SearchHistoryStore(`${files}/search-history.json`);
+    AppContext.searchHistory.load();
+    AppContext.chapters = new ChapterService();
+    AppContext.capture = new CaptureService();
+    AppContext.capture.configure(context);
     AppContext.scan = new ScanCoordinator(AppContext.sourceStore, AppContext.credentials,
       AppContext.recentIndex, AppContext.httpServer);
     AppContext.mutations = new LibraryMutations();

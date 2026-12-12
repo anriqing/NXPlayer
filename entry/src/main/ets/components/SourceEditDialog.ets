@@ -1,11 +1,12 @@
 import { picker, fileShare } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { SmbServer } from '../model/Types';
+import { MdnsDiscovery, DiscoveredServer } from '../service/smb/MdnsDiscovery';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
 
 // Add-source form. Local mode opens the system folder picker and persists read
-// permission on the chosen URI; SMB mode collects server and credential fields.
-// Credentials are handed to the caller and never logged here.
+// permission on the chosen URI; SMB mode collects server and credential fields,
+// can discover LAN hosts and list/select multiple shares.
 @Component
 export struct SourceEditDialog {
   @Link show: boolean;
@@ -17,10 +18,21 @@ export struct SourceEditDialog {
   @State rootPath: string = '';
   @State user: string = '';
   @State password: string = '';
+  @State domain: string = '';
   @State errorText: string = '';
+  @State discovered: DiscoveredServer[] = [];
+  @State discovering: boolean = false;
+  @State shareOptions: string[] = [];
+  @State selectedShares: string[] = [];
+  @State listingShares: boolean = false;
   @StorageProp('isDark') isDark: boolean = false;
-  onSave: (label: string, localUri: string, server: SmbServer | undefined, user: string, password: string) => Promise<void> =
-    async (label: string, localUri: string, server: SmbServer | undefined, user: string, password: string) => {
+  onListShares: (server: SmbServer, user: string, password: string,
+    domain: string) => Promise<string[]> = async (server: SmbServer, user: string,
+    password: string, domain: string): Promise<string[]> => [];
+  onSave: (label: string, localUri: string, server: SmbServer | undefined,
+    user: string, password: string, shares: string[], domain: string) => Promise<void> =
+    async (label: string, localUri: string, server: SmbServer | undefined, user: string,
+      password: string, shares: string[], domain: string): Promise<void> => {
     };
 
   private colors(): ThemeColors {
@@ -36,43 +48,101 @@ export struct SourceEditDialog {
     if (uris.length === 0) {
       return;
     }
-    // Read plus write so the library can rename/delete files in this folder.
     const mode = fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE |
       fileShare.OperationMode.CREATE_MODE | fileShare.OperationMode.DELETE_MODE |
       fileShare.OperationMode.RENAME_MODE;
     await fileShare.persistPermission([{ uri: uris[0], operationMode: mode }]);
-    await this.onSave(this.label === '' ? '本地目录' : this.label, uris[0], undefined, '', '');
+    await this.onSave(this.label === '' ? '本地目录' : this.label, uris[0], undefined,
+      '', '', [], '');
     this.show = false;
+  }
+
+  private async scanLan(): Promise<void> {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.discovering = true;
+    this.errorText = '';
+    try {
+      this.discovered = await MdnsDiscovery.discover(ctx);
+      if (this.discovered.length === 0) {
+        this.errorText = '未发现设备，可能是服务器未广播，请手动输入';
+      }
+    } catch (e) {
+      this.errorText = '局域网扫描失败，请手动输入';
+    } finally {
+      this.discovering = false;
+    }
+  }
+
+  private toggleShare(name: string): void {
+    if (this.selectedShares.includes(name)) {
+      this.selectedShares = this.selectedShares.filter((item: string) => item !== name);
+    } else {
+      this.selectedShares = this.selectedShares.concat([name]);
+    }
+  }
+
+  private async loadShares(): Promise<void> {
+    const host = this.host.trim();
+    const port = Number(this.port);
+    if (host === '' || !Number.isInteger(port) || port < 1 || port > 65535) {
+      this.errorText = '请先填写有效的主机与端口';
+      return;
+    }
+    this.listingShares = true;
+    this.errorText = '';
+    try {
+      const server: SmbServer = {
+        host: host,
+        port: port,
+        share: '',
+        rootPath: this.rootPath.trim(),
+        domain: this.domain.trim()
+      };
+      this.shareOptions = await this.onListShares(server, this.user, this.password,
+        this.domain.trim());
+      if (this.share.trim() !== '' && this.shareOptions.includes(this.share.trim())) {
+        this.selectedShares = [this.share.trim()];
+      }
+      if (this.shareOptions.length === 0) {
+        this.errorText = '没有可列出的共享，请手动填写共享名';
+      }
+    } catch (e) {
+      this.errorText = '无法列出共享，请检查账号权限或手动填写共享名';
+    } finally {
+      this.listingShares = false;
+    }
   }
 
   private async submitSmb(): Promise<void> {
     const host = this.host.trim();
-    const share = this.share.trim();
+    const typedShare = this.share.trim();
     const port = Number(this.port);
     if (host === '') {
       this.errorText = '请填写主机或 IP';
-      return;
-    }
-    if (share === '') {
-      this.errorText = '请填写共享名';
       return;
     }
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       this.errorText = '端口需为 1-65535 之间的整数';
       return;
     }
+    const shares = this.selectedShares.length > 0
+      ? this.selectedShares.slice()
+      : (typedShare === '' ? [] : [typedShare]);
+    if (shares.length === 0) {
+      this.errorText = '请选择或填写至少一个共享名';
+      return;
+    }
     this.errorText = '';
     const server: SmbServer = {
       host: host,
       port: port,
-      share: share,
-      rootPath: this.rootPath
+      share: shares[0],
+      rootPath: this.rootPath.trim(),
+      domain: this.domain.trim()
     };
-    // The caller verifies the connection before persisting; when that fails it
-    // throws a user-facing message that keeps the form open (nothing is saved).
     try {
-      await this.onSave(this.label === '' ? `${host}/${share}` : this.label, '', server,
-        this.user, this.password);
+      await this.onSave(this.label.trim(), '', server, this.user, this.password,
+        shares, this.domain.trim());
     } catch (e) {
       const message = (e as Error).message;
       this.errorText = message === '' ? '连接失败，请检查地址与账号密码' : message;
@@ -105,8 +175,61 @@ export struct SourceEditDialog {
               .onChange((v: string) => this.host = v)
             TextInput({ placeholder: '端口 445', text: this.port })
               .onChange((v: string) => this.port = v)
-            TextInput({ placeholder: '共享名（例如 anriqing_存储空间1）', text: this.share })
-              .onChange((v: string) => this.share = v)
+            Row({ space: 8 }) {
+              TextInput({ placeholder: '域（可空）', text: this.domain })
+                .layoutWeight(1)
+                .onChange((v: string) => this.domain = v)
+              Button(this.discovering ? '扫描中…' : '扫描局域网')
+                .fontSize(12)
+                .enabled(!this.discovering)
+                .onClick(() => {
+                  this.scanLan().catch((err: Error) => {
+                    console.warn(`扫描局域网失败: ${err.message}`);
+                  });
+                })
+            }
+            if (this.discovered.length > 0) {
+              Column({ space: 6 }) {
+                ForEach(this.discovered, (server: DiscoveredServer) => {
+                  Row({ space: 8 }) {
+                    Text(`${server.name}  ${server.host}:${server.port}`)
+                      .fontSize(12).layoutWeight(1)
+                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Button('使用').fontSize(11).onClick(() => {
+                      this.host = server.host;
+                      this.port = `${server.port}`;
+                    })
+                  }.width('100%')
+                }, (server: DiscoveredServer) => `${server.host}:${server.port}`)
+              }.width('100%')
+            }
+            Row({ space: 8 }) {
+              TextInput({ placeholder: '共享名', text: this.share })
+                .layoutWeight(1)
+                .onChange((v: string) => this.share = v)
+              Button(this.listingShares ? '加载中…' : '浏览共享')
+                .fontSize(12)
+                .enabled(!this.listingShares)
+                .onClick(() => {
+                  this.loadShares().catch((err: Error) => {
+                    console.warn(`列出共享失败: ${err.message}`);
+                  });
+                })
+            }
+            if (this.shareOptions.length > 0) {
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(this.shareOptions, (name: string) => {
+                  Button(`${this.selectedShares.includes(name) ? '✓ ' : ''}${name}`)
+                    .fontSize(11)
+                    .margin(4)
+                    .backgroundColor(this.selectedShares.includes(name)
+                      ? this.colors().accent : this.colors().surfaceAlt)
+                    .fontColor(this.selectedShares.includes(name)
+                      ? this.colors().onAccent : this.colors().textPrimary)
+                    .onClick(() => this.toggleShare(name))
+                }, (name: string) => name)
+              }.width('100%')
+            }
             TextInput({ placeholder: '根路径（共享内子目录，例如 tmp，不带开头 /）', text: this.rootPath })
               .onChange((v: string) => this.rootPath = v)
             TextInput({ placeholder: '账号（可空）', text: this.user })
@@ -118,7 +241,9 @@ export struct SourceEditDialog {
               Text(this.errorText).fontSize(12).fontColor(this.colors().danger)
             }
             Button('保存 SMB').onClick(() => {
-              this.submitSmb();
+              this.submitSmb().catch((err: Error) => {
+                this.errorText = err.message;
+              });
             })
           }
           Button('取消').onClick(() => this.show = false)

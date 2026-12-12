@@ -119,7 +119,7 @@ export struct SettingsPage {
     const result = await this.getUIContext().getPromptAction().showDialog({
       title: '删除来源',
       message: '将同时清除该来源的凭据、缓存、播放历史、收藏与封面，且不可撤销。',
-      buttons: [{ text: '取消', color: '#666666' }, { text: '删除', color: '#CC3333' }]
+      buttons: [{ text: '取消', color: '#666666' }, { text: '删除', color: this.colors().danger }]
     });
     if (result.index !== 1) {
       return;
@@ -189,13 +189,15 @@ export struct SettingsPage {
             Column({ space: 4 }) {
               Text(`主机：${this.source.smb.host}:${this.source.smb.port}`)
                 .fontSize(12).fontColor('#888').width('100%')
-              Text(`共享：${this.source.smb.share}`).fontSize(12).fontColor('#888').width('100%')
+              Text(`共享：${this.source.smb.share}`).fontSize(12)
+                .fontColor(this.colors().textSecondary).width('100%')
               if (this.source.smb.rootPath !== '') {
-                Text(`根路径：${this.source.smb.rootPath}`).fontSize(12).fontColor('#888')
+                Text(`根路径：${this.source.smb.rootPath}`).fontSize(12)
+                  .fontColor(this.colors().textSecondary)
                   .width('100%')
               }
               Text('如需更换主机、端口或共享，请删除来源后重新添加')
-                .fontSize(11).fontColor('#AA7700').width('100%')
+                .fontSize(11).fontColor(this.colors().textSecondary).width('100%')
             }.padding({ left: 16, right: 16 })
 
             TextInput({ text: this.user, placeholder: '账号' })
@@ -234,7 +236,7 @@ export struct SettingsPage {
               }))
           }
 
-          Divider().color('#E5E5E5')
+          Divider().color(this.colors().divider)
           Row({ space: 12 }) {
             Text('启用此来源').fontSize(16).layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.sourceEnabled })
@@ -243,8 +245,8 @@ export struct SettingsPage {
 
           Button('删除此来源')
             .width('90%')
-            .backgroundColor('#F2E6E6')
-            .fontColor('#CC3333')
+            .backgroundColor(this.isDark ? '#3A2320' : '#F7E7E3')
+            .fontColor(this.colors().danger)
             .enabled(!this.deleting)
             .onClick(() => this.deleteSource().catch((err: Error) => {
               console.warn(`删除来源失败: ${err.message}`);

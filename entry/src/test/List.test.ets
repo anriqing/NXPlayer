@@ -8,6 +8,7 @@ import pathJoinTest from './PathJoin.test';
 import libraryStoreTest from './LibraryStore.test';
 import progressRuleTest from './ProgressRule.test';
 import recentAddedIndexTest from './RecentAddedIndex.test';
+import scannerTest from './Scanner.test';
 
 export default function testsuite() {
   smokeTest();
@@ -20,4 +21,5 @@ export default function testsuite() {
   libraryStoreTest();
   progressRuleTest();
   recentAddedIndexTest();
+  scannerTest();
 }

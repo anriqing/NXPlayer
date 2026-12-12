@@ -44,6 +44,8 @@ hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
 本地单元测试：
 
 ```bash
+export PATH="/c/Program Files/Huawei/DevEco Studio/tools/node:/c/Program Files/Huawei/DevEco Studio/jbr/bin:$PATH"
+export DEVECO_SDK_HOME="C:/Program Files/Huawei/DevEco Studio/sdk"
 "/c/Program Files/Huawei/DevEco Studio/tools/hvigor/bin/hvigorw" --mode module -p module=entry@default -p product=default test --no-daemon
 ```
 

@@ -25,6 +25,18 @@
 
 ## 快速开始
 
+**构建前置**：本仓库不包含第三方 SMB 原生库 HAR（`.gitignore` 排除了 `*.har`）。
+
+1. 下载并校验：
+   - `https://github.com/isaced/libsmb2-ohos/releases/download/v0.2.0/libsmb2-ohos.har`
+   - `https://github.com/isaced/libsmb2-ohos/releases/download/v0.2.0/SHA256SUMS`
+   校验通过后放到 `entry/libs/libsmb2-ohos.har`。
+2. 在 DevEco Terminal 安装依赖（会同时安装 `@ohos/libsmbclient`）：
+
+   ```bash
+   ohpm install
+   ```
+
 构建签名 HAP（使用 DevEco 自带 Node/JBR/hvigor）：
 
 ```bash

@@ -105,4 +105,20 @@ export class SmbSource implements MediaSource {
   async releaseFrame(target: PlaybackTarget): Promise<void> {
     await this.releasePlayback(target);
   }
+
+  // Independent short read for header probing: opens and closes its own SMB
+  // handle so a concurrent playback stream is untouched.
+  async readRange(path: string, offset: number, length: number): Promise<ArrayBuffer> {
+    const st = await this.client.stat(path);
+    const size = Math.max(0, Math.min(length, st.size - offset));
+    if (size <= 0) {
+      return new ArrayBuffer(0);
+    }
+    const handle = await this.client.open(path);
+    try {
+      return await this.client.read(handle, offset, size);
+    } finally {
+      await this.client.close(handle);
+    }
+  }
 }

@@ -9,6 +9,12 @@ import libraryStoreTest from './LibraryStore.test';
 import progressRuleTest from './ProgressRule.test';
 import recentAddedIndexTest from './RecentAddedIndex.test';
 import scannerTest from './Scanner.test';
+import containerProbeTest from './ContainerProbe.test';
+import compatServiceTest from './CompatService.test';
+import previewPlanTest from './PreviewPlan.test';
+import mediaSortTest from './MediaSort.test';
+import searchMatchTest from './SearchMatch.test';
+import playbackQueueTest from './PlaybackQueue.test';
 
 export default function testsuite() {
   smokeTest();
@@ -22,4 +28,10 @@ export default function testsuite() {
   progressRuleTest();
   recentAddedIndexTest();
   scannerTest();
+  containerProbeTest();
+  compatServiceTest();
+  previewPlanTest();
+  mediaSortTest();
+  searchMatchTest();
+  playbackQueueTest();
 }

@@ -2,6 +2,8 @@ import { HistoryEntry } from '../model/Types';
 import { AppContext } from '../common/AppContext';
 import { Routes, PlayerParams } from '../common/NavigationRoutes';
 import { EmptyState } from '../components/EmptyState';
+import { QueueItem } from '../service/play/PlaybackQueue';
+import { FileType } from '../utils/FileType';
 import { TimeFormat } from '../utils/TimeFormat';
 
 // Same optional extension SourcesPage uses; the installed SDK's ClickEvent type
@@ -30,6 +32,29 @@ export struct HistoryPage {
   }
 
   private open(entry: HistoryEntry): void {
+    const queue: QueueItem[] = [];
+    let start = 0;
+    let found = false;
+    for (const candidate of this.entries) {
+      if (!FileType.isPlayable(candidate.name)) {
+        continue;
+      }
+      if (candidate.sourceId === entry.sourceId && candidate.path === entry.path) {
+        start = queue.length;
+        found = true;
+      }
+      queue.push({
+        sourceId: candidate.sourceId,
+        path: candidate.path,
+        name: candidate.name,
+        size: candidate.size
+      });
+    }
+    if (found && queue.length > 1) {
+      AppContext.queue.set(queue, start);
+    } else {
+      AppContext.queue.clear();
+    }
     const params: PlayerParams = { sourceId: entry.sourceId, path: entry.path };
     this.pathStack.pushPath({ name: Routes.PLAYER, param: params });
   }

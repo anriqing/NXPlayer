@@ -126,4 +126,23 @@ export class LocalSource implements MediaSource {
     this.frameFds.delete(target.fileId);
     fs.closeSync(fd);
   }
+
+  // Independent short read for header probing. Uses its own fd so it can never
+  // disturb a playback or frame stream already open on the same file.
+  async readRange(path: string, offset: number, length: number): Promise<ArrayBuffer> {
+    const uri = this.uriOf(path);
+    const st = fs.statSync(uri);
+    const size = Math.max(0, Math.min(length, st.size - offset));
+    if (size <= 0) {
+      return new ArrayBuffer(0);
+    }
+    const fd = fs.openSync(uri, fs.OpenMode.READ_ONLY).fd;
+    try {
+      const buffer = new ArrayBuffer(size);
+      const read = fs.readSync(fd, buffer, { offset: offset, length: size });
+      return read < size ? buffer.slice(0, read) : buffer;
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
 }

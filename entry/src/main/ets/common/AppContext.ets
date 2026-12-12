@@ -9,8 +9,12 @@ import { RecentIndexStore } from '../service/library/RecentIndexStore';
 import { AppSettings } from '../service/library/AppSettings';
 import { ThumbnailService } from '../service/thumb/ThumbnailService';
 import { CoverService } from '../service/thumb/CoverService';
+import { PreviewStripService } from '../service/thumb/PreviewStripService';
 import { ProgressStore } from '../service/play/ProgressStore';
 import { HistoryStore } from '../service/play/HistoryStore';
+import { PlaybackQueue } from '../service/play/PlaybackQueue';
+import { CompatService } from '../service/compat/CompatService';
+import { SearchService } from '../service/library/SearchService';
 import { Paths } from './Constants';
 
 // Process-wide service locator. EntryAbility.onCreate calls init() before any
@@ -28,8 +32,12 @@ export class AppContext {
   static settings: AppSettings = new AppSettings('');
   static thumb: ThumbnailService = new ThumbnailService();
   static cover: CoverService = new CoverService();
+  static preview: PreviewStripService = new PreviewStripService();
   static progressStore: ProgressStore = new ProgressStore('');
   static historyStore: HistoryStore = new HistoryStore('');
+  static compat: CompatService = new CompatService();
+  static search: SearchService = new SearchService();
+  static queue: PlaybackQueue = new PlaybackQueue();
 
   static init(context: common.UIAbilityContext): void {
     AppContext.ctx = context;
@@ -61,5 +69,12 @@ export class AppContext {
     AppContext.cover = new CoverService();
     AppContext.cover.configure(files);
     AppContext.cover.load();
+    AppContext.preview = new PreviewStripService();
+    AppContext.preview.configure(context.cacheDir);
+    AppContext.compat = new CompatService();
+    AppContext.compat.configure(`${files}/compat.json`);
+    AppContext.search = new SearchService();
+    AppContext.search.configure(AppContext.recentIndex);
+    AppContext.queue = new PlaybackQueue();
   }
 }

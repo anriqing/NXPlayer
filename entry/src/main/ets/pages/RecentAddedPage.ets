@@ -14,6 +14,7 @@ import { RecentGroupHeader } from '../components/RecentGroupHeader';
 import { EmptyState } from '../components/EmptyState';
 import { DetailsSheet } from '../components/DetailsSheet';
 import { CoverPickerDialog } from '../components/CoverPickerDialog';
+import { QueueItem } from '../service/play/PlaybackQueue';
 import { Limits, Paths } from '../common/Constants';
 
 // ArkTS forbids structural typing, so MediaSource cannot be passed to scanAll's
@@ -51,6 +52,7 @@ export struct RecentAddedPage {
   // Long-press action sheet + cover picker share the same selected entry.
   @State selected: RecentEntry | undefined = undefined;
   @State detailsVisible: boolean = false;
+  @State detailsCompat: string = '';
   @State showCoverPicker: boolean = false;
   @State pickerSource: MediaSource | undefined = undefined;
   @StorageProp('windowWidthVp') windowWidth: number = 360;
@@ -224,15 +226,69 @@ export struct RecentAddedPage {
   }
 
   private open(entry: RecentEntry): void {
+    this.openEntry(entry).catch((err: Error) => {
+      this.getUIContext().getPromptAction().showToast({ message: `无法打开：${err.message}` });
+    });
+  }
+
+  private async openEntry(entry: RecentEntry): Promise<void> {
     if (entry.missing === true) {
       return;
     }
     if (!FileType.isPlayable(entry.name)) {
-      this.getUIContext().getPromptAction().showToast({ message: '当前版本不支持该格式' });
-      return;
+      const mediaSource = await this.resolveSource(entry.sourceId);
+      if (mediaSource === undefined) {
+        throw new Error('来源不可用');
+      }
+      const decision = await AppContext.compat.check(mediaSource, this.toItem(entry));
+      if (decision.verdict === 'blocked' || decision.verdict === 'unknown') {
+        await this.getUIContext().getPromptAction().showDialog({
+          title: '无法播放',
+          message: decision.reason,
+          buttons: [{ text: '知道了', color: '#666666' }]
+        });
+        return;
+      }
+      if (decision.verdict === 'warning') {
+        this.getUIContext().getPromptAction().showToast({ message: decision.reason });
+      }
+    }
+    const queue: QueueItem[] = [];
+    let start = 0;
+    let found = false;
+    for (const candidate of this.entries) {
+      if (candidate.missing === true || !FileType.isPlayable(candidate.name)) {
+        continue;
+      }
+      if (candidate.key === entry.key) {
+        start = queue.length;
+        found = true;
+      }
+      queue.push({
+        sourceId: candidate.sourceId,
+        path: candidate.path,
+        name: candidate.name,
+        size: candidate.size
+      });
+    }
+    if (found && queue.length > 1) {
+      AppContext.queue.set(queue, start);
+    } else {
+      AppContext.queue.clear();
     }
     const params: PlayerParams = { sourceId: entry.sourceId, path: entry.path };
     this.pathStack.pushPath({ name: Routes.PLAYER, param: params });
+  }
+
+  private async loadCompat(entry: RecentEntry): Promise<void> {
+    this.detailsCompat = '检测中…';
+    const source = await this.resolveSource(entry.sourceId);
+    if (source === undefined) {
+      this.detailsCompat = '';
+      return;
+    }
+    const decision = await AppContext.compat.check(source, this.toItem(entry));
+    this.detailsCompat = AppContext.compat.describe(decision);
   }
 
   private isNewEntry(entry: RecentEntry): boolean {
@@ -400,6 +456,10 @@ export struct RecentAddedPage {
               .gesture(LongPressGesture().onAction(() => {
                 this.selected = entry;
                 this.detailsVisible = true;
+                this.detailsCompat = '';
+                this.loadCompat(entry).catch((err: Error) => {
+                  console.warn(`兼容性检测失败: ${err.message}`);
+                });
               }))
           }
           .width(this.recentItemWidth())
@@ -492,9 +552,11 @@ export struct RecentAddedPage {
               .onClick(() => {
                 this.detailsVisible = false;
                 this.selected = undefined;
+                this.detailsCompat = '';
               })
             DetailsSheet({
               entry: this.selected,
+              compatText: this.detailsCompat,
               onPlay: () => {
                 const entry = this.selected;
                 this.detailsVisible = false;

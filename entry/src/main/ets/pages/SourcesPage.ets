@@ -147,6 +147,10 @@ export struct SourcesPage {
         Row({ space: 8 }) {
           Text('来源').fontSize(24).fontWeight(FontWeight.Bold).layoutWeight(1)
           // Compact secondary actions so all three fit on a narrow phone.
+          Button('搜索')
+            .fontSize(12)
+            .height(28)
+            .onClick(() => this.pathStack.pushPath({ name: Routes.SEARCH }))
           Button('历史')
             .fontSize(12)
             .height(28)

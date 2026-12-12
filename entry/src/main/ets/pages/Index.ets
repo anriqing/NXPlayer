@@ -4,6 +4,7 @@ import { RecentAddedPage } from './RecentAddedPage';
 import { PlayerPage } from './PlayerPage';
 import { SettingsPage } from './SettingsPage';
 import { HistoryPage } from './HistoryPage';
+import { SearchPage } from './SearchPage';
 import { Routes, BrowseParams, PlayerParams } from '../common/NavigationRoutes';
 
 @Entry
@@ -23,6 +24,8 @@ struct Index {
       SettingsPage({ sourceId: param as string })
     } else if (name === Routes.HISTORY) {
       HistoryPage()
+    } else if (name === Routes.SEARCH) {
+      SearchPage()
     }
   }
 

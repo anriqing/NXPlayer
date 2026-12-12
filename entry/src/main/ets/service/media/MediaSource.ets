@@ -21,6 +21,7 @@ export interface MediaSource {
   releasePlayback(target: PlaybackTarget): Promise<void>;
   openForFrame(path: string): Promise<PlaybackTarget>;
   releaseFrame(target: PlaybackTarget): Promise<void>;
+  readRange(path: string, offset: number, length: number): Promise<ArrayBuffer>;
 }
 
 export function joinRelative(parent: string, name: string): string {

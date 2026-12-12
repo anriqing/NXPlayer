@@ -19,7 +19,11 @@ export struct PlayerControls {
   @Prop playing: boolean = false;
   @Prop locked: boolean = false;
   @Prop currentSpeed: number = 1;
+  @Prop previewUris: string[] = [];
+  @Prop previewIntervalMs: number = 0;
+  @Prop previewCount: number = 0;
   @State showSpeedMenu: boolean = false;
+  @State scrubbing: boolean = false;
   onBack: () => void = () => {};
   onTogglePlay: () => void = () => {};
   onSeek: (ms: number) => void = () => {};
@@ -30,6 +34,31 @@ export struct PlayerControls {
   onLock: () => void = () => {};
   onMore: () => void = () => {};
   onBackgroundTap: () => void = () => {};
+
+  private previewRatio(): number {
+    if (this.durationMs <= 0) {
+      return 0.5;
+    }
+    return Math.max(0, Math.min(1, this.positionMs / this.durationMs));
+  }
+
+  private previewIndex(): number {
+    if (this.previewIntervalMs <= 0) {
+      return -1;
+    }
+    const raw = Math.floor(this.positionMs / this.previewIntervalMs);
+    return Math.min(this.previewCount - 1, Math.max(0, raw));
+  }
+
+  private previewUri(): string {
+    const index = this.previewIndex();
+    return index >= 0 && index < this.previewUris.length ? this.previewUris[index] : '';
+  }
+
+  private previewTimeMs(): number {
+    const index = this.previewIndex();
+    return index >= 0 ? index * this.previewIntervalMs : this.positionMs;
+  }
 
   build() {
     Column() {
@@ -62,16 +91,33 @@ export struct PlayerControls {
           .padding({ left: 12, right: 12 })
         }
         Blank()
+        if (this.scrubbing && this.previewCount > 0 && this.previewIntervalMs > 0) {
+          Row() {
+            Blank().layoutWeight(Math.max(5, Math.min(95, this.previewRatio() * 100)))
+            Column({ space: 2 }) {
+              if (this.previewUri() !== '') {
+                Image(this.previewUri()).width(160).height(90).objectFit(ImageFit.Contain)
+              }
+              Text(TimeFormat.duration(this.previewTimeMs())).fontSize(11).fontColor(Color.White)
+            }
+            .padding(4)
+            .backgroundColor('#CC000000')
+            .borderRadius(6)
+            Blank().layoutWeight(Math.max(5, 100 - Math.min(95, this.previewRatio() * 100)))
+          }.width('100%').padding({ left: 16, right: 16 })
+        }
         Row({ space: 8 }) {
           Text(TimeFormat.duration(this.positionMs)).fontSize(12).fontColor(Color.White)
           Slider({ value: this.positionMs, min: 0, max: Math.max(1, this.durationMs) })
             .layoutWeight(1)
             .onChange((value: number, mode: SliderChangeMode) => {
               if (mode === SliderChangeMode.Begin) {
+                this.scrubbing = true;
                 this.onSeekStateChange(true);
               }
               this.onSeek(value);
               if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+                this.scrubbing = false;
                 this.onSeekStateChange(false);
               }
             })

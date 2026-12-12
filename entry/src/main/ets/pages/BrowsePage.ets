@@ -8,6 +8,9 @@ import { SmbCredential } from '../service/smb/SmbClient';
 import { isEntryNew } from '../service/library/RecentAddedIndex';
 import { VideoCard } from '../components/VideoCard';
 import { EmptyState } from '../components/EmptyState';
+import { SortMode, filterMediaItems, sortMediaItems } from '../utils/MediaSort';
+import { QueueItem } from '../service/play/PlaybackQueue';
+import { FileType } from '../utils/FileType';
 
 @Component
 export struct BrowsePage {
@@ -24,6 +27,9 @@ export struct BrowsePage {
   @State refreshing: boolean = false;
   @State error: string = '';
   @State grid: boolean = true;
+  @State display: MediaItem[] = [];
+  @State sortMode: SortMode = 'name';
+  @State onlyPlayable: boolean = false;
   @StorageProp('windowWidthVp') windowWidth: number = 360;
 
   private source: MediaSource | undefined = undefined;
@@ -102,6 +108,7 @@ export struct BrowsePage {
     try {
       const mediaSource = await this.ensureSource(source);
       this.items = await AppContext.libraryStore.list(mediaSource, source.id, this.params.path);
+      this.rebuildDisplay();
       this.loadNewPaths(source);
       this.clearSourceError();
     } catch (e) {
@@ -182,15 +189,70 @@ export struct BrowsePage {
     }
   }
 
+  private rebuildDisplay(): void {
+    this.display = sortMediaItems(filterMediaItems(this.items, this.onlyPlayable), this.sortMode);
+  }
+
+  private sortLabel(): string {
+    if (this.sortMode === 'mtime') {
+      return '时间';
+    }
+    return this.sortMode === 'size' ? '大小' : '名称';
+  }
+
   private open(item: MediaItem): void {
     if (item.isDir) {
       const params: BrowseParams = { sourceId: item.sourceId, path: item.path };
       this.pathStack.pushPath({ name: Routes.BROWSE, param: params });
       return;
     }
+    this.openVideo(item).catch((err: Error) => {
+      this.getUIContext().getPromptAction().showToast({ message: `无法打开：${err.message}` });
+    });
+  }
+
+  private async openVideo(item: MediaItem): Promise<void> {
+    const source = AppContext.sourceStore.get(item.sourceId);
+    if (source === undefined) {
+      throw new Error('来源不存在');
+    }
+    const mediaSource = await this.ensureSource(source);
     if (!item.playable) {
-      this.getUIContext().getPromptAction().showToast({ message: '当前版本不支持该格式' });
-      return;
+      const decision = await AppContext.compat.check(mediaSource, item);
+      if (decision.verdict === 'blocked' || decision.verdict === 'unknown') {
+        await this.getUIContext().getPromptAction().showDialog({
+          title: '无法播放',
+          message: decision.reason,
+          buttons: [{ text: '知道了', color: '#666666' }]
+        });
+        return;
+      }
+      if (decision.verdict === 'warning') {
+        this.getUIContext().getPromptAction().showToast({ message: decision.reason });
+      }
+    }
+    const queue: QueueItem[] = [];
+    let start = 0;
+    let found = false;
+    for (const entry of this.display) {
+      if (entry.isDir || !FileType.isPlayable(entry.name)) {
+        continue;
+      }
+      if (entry.path === item.path && entry.sourceId === item.sourceId) {
+        start = queue.length;
+        found = true;
+      }
+      queue.push({
+        sourceId: entry.sourceId,
+        path: entry.path,
+        name: entry.name,
+        size: entry.size
+      });
+    }
+    if (found && queue.length > 1) {
+      AppContext.queue.set(queue, start);
+    } else {
+      AppContext.queue.clear();
     }
     const params: PlayerParams = { sourceId: item.sourceId, path: item.path };
     this.pathStack.pushPath({ name: Routes.PLAYER, param: params });
@@ -203,6 +265,19 @@ export struct BrowsePage {
           Button('←').onClick(() => this.pathStack.pop())
           Text(this.params.path === '' ? '根目录' : this.params.path)
             .fontSize(16).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Button(`排序：${this.sortLabel()}`)
+            .fontSize(12)
+            .bindMenu([
+              { value: '名称', action: () => { this.sortMode = 'name'; this.rebuildDisplay(); } },
+              { value: '修改时间', action: () => { this.sortMode = 'mtime'; this.rebuildDisplay(); } },
+              { value: '大小', action: () => { this.sortMode = 'size'; this.rebuildDisplay(); } }
+            ])
+          Button(this.onlyPlayable ? '仅可播 ✓' : '仅可播')
+            .fontSize(12)
+            .onClick(() => {
+              this.onlyPlayable = !this.onlyPlayable;
+              this.rebuildDisplay();
+            })
           Button(this.grid ? '列表' : '网格').onClick(() => this.grid = !this.grid)
         }.width('100%').padding(12)
 
@@ -218,11 +293,11 @@ export struct BrowsePage {
                 });
               })
             }.padding(24)
-          } else if (this.items.length === 0) {
+          } else if (this.display.length === 0) {
             EmptyState({ title: '空文件夹', hint: '这里还没有视频文件' })
           } else if (this.grid) {
             Grid() {
-              ForEach(this.items, (item: MediaItem) => {
+              ForEach(this.display, (item: MediaItem) => {
                 GridItem() {
                   VideoCard({
                     item: item,
@@ -238,7 +313,7 @@ export struct BrowsePage {
             .columnsGap(8).rowsGap(8).padding(8).layoutWeight(1)
           } else {
             List({ space: 8 }) {
-              ForEach(this.items, (item: MediaItem) => {
+              ForEach(this.display, (item: MediaItem) => {
                 ListItem() {
                   Row({ space: 10 }) {
                     Text(item.isDir ? '📁' : '🎬').fontSize(22)

@@ -17,7 +17,7 @@ export struct SettingsPage {
   @State deleting: boolean = false;
 
   async aboutToAppear(): Promise<void> {
-    this.cacheSize = await AppContext.thumb.cacheSize();
+    this.cacheSize = await AppContext.thumb.cacheSize() + await AppContext.preview.cacheSize();
     this.coverSecondsText = `${AppContext.settings.getCoverFrameSeconds()}`;
     const source = AppContext.sourceStore.get(this.sourceId);
     if (source !== undefined) {
@@ -92,8 +92,8 @@ export struct SettingsPage {
   }
 
   private clearCache(): void {
-    AppContext.thumb.cleanup(0).then(async () => {
-      this.cacheSize = await AppContext.thumb.cacheSize();
+    AppContext.preview.cleanup(0).then(() => AppContext.thumb.cleanup(0)).then(async () => {
+      this.cacheSize = await AppContext.thumb.cacheSize() + await AppContext.preview.cacheSize();
       this.getUIContext().getPromptAction().showToast({ message: '缓存已清理' });
     }).catch((err: Error) => {
       console.warn(`清理缓存失败: ${err.message}`);
@@ -134,7 +134,7 @@ export struct SettingsPage {
         }.width('100%').padding(12)
 
         Row({ space: 12 }) {
-          Text('缩略图缓存').fontSize(16)
+          Text('缩略图/预览缓存').fontSize(16)
           Blank()
           Text(`${(this.cacheSize / 1048576).toFixed(1)} MB`).fontSize(14).fontColor('#888')
           Button('清理').onClick(() => this.clearCache())

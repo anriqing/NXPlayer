@@ -9,6 +9,11 @@ export class Limits {
   static readonly THUMB_CACHE_MAX_BYTES: number = 300 * 1024 * 1024;
   static readonly THUMB_WIDTH: number = 480;
   static readonly THUMB_HEIGHT: number = 270;
+  static readonly COMPAT_MAX_RECORDS: number = 2000;
+  static readonly PREVIEW_WIDTH: number = 160;
+  static readonly PREVIEW_HEIGHT: number = 90;
+  static readonly PREVIEW_QUALITY: number = 60;
+  static readonly PREVIEW_CACHE_MAX_BYTES: number = 200 * 1024 * 1024;
   static readonly COVER_WIDTH: number = 720;
   static readonly COVER_HEIGHT: number = 405;
   // Slow or broken files must not stall the serial thumbnail queue. Each native
@@ -37,4 +42,5 @@ export class Paths {
   static readonly COVER_INDEX: string = 'covers/index.json';
   static readonly PROGRESS: string = 'progress.json';
   static readonly THUMB_DIR: string = 'thumbs';
+  static readonly PREVIEW_DIR: string = 'previews';
 }

@@ -10,8 +10,15 @@ import { SmbClientFactory } from '../service/smb/SmbClientFactory';
 import { SmbCredential } from '../service/smb/SmbClient';
 import { PlayerControls } from '../components/PlayerControls';
 import { ProgressStore, shouldResume } from '../service/play/ProgressStore';
+import { QueueItem } from '../service/play/PlaybackQueue';
+import { PreviewSession } from '../service/thumb/PreviewStripService';
+import { MediaItem } from '../model/Types';
 import { Limits } from '../common/Constants';
 import { TimeFormat } from '../utils/TimeFormat';
+
+interface ClickEventWithPropagation extends ClickEvent {
+  stopPropagation?: () => void;
+}
 
 // Full-screen playback page. Owns the PlayerEngine plus the source stream it
 // opened; on disappear the engine is released first, then the source stream is
@@ -31,6 +38,12 @@ export struct PlayerPage {
   // Index into cycleScale()'s modes; 0 is SCALED_ASPECT (letterbox default).
   @State scaleIndex: number = 0;
   @State showMore: boolean = false;
+  @State queueVisible: boolean = false;
+  @State queueItems: QueueItem[] = [];
+  @State title: string = '';
+  @State previewUris: string[] = [];
+  @State previewIntervalMs: number = 0;
+  @State previewCount: number = 0;
   @StorageProp('windowWidthVp') windowWidth: number = 360;
   private engine: PlayerEngine = new PlayerEngine();
   private volume: VolumeController = new VolumeController((v: number) => this.engine.setVolume(v));
@@ -67,6 +80,11 @@ export struct PlayerPage {
   // interruption (network drop / file went away) rather than a failed open.
   private playbackStarted: boolean = false;
   private retrying: boolean = false;
+  private advancing: boolean = false;
+  private refiningError: boolean = false;
+  private previewSession: PreviewSession | undefined = undefined;
+  private previewStarted: boolean = false;
+  private previewEpoch: number = 0;
   private progressKey: string = '';
   // Size reported by stat(), stored with history rows so the list can show the
   // file identity even though the key itself is size-independent.
@@ -84,6 +102,7 @@ export struct PlayerPage {
   private xController: XComponentController = new XComponentController();
 
   async aboutToAppear(): Promise<void> {
+    this.title = this.params.path;
     await this.startPlayback();
   }
 
@@ -93,6 +112,7 @@ export struct PlayerPage {
   private async startPlayback(): Promise<void> {
     this.error = '';
     this.playbackStarted = false;
+    this.refiningError = false;
     const source = AppContext.sourceStore.get(this.params.sourceId);
     if (source === undefined) {
       this.error = '来源不存在';
@@ -153,6 +173,7 @@ export struct PlayerPage {
             this.playing = true;
             this.playbackStarted = true;
             AppContext.thumb.setPlayerPlaying(true);
+            AppContext.preview.setPlayerPlaying(true);
             this.scheduleControlsHide();
           } else if (state === 'error') {
             // AVPlayer entered its fatal error state: playback cannot continue,
@@ -160,6 +181,7 @@ export struct PlayerPage {
             // in text yet.
             this.playing = false;
             AppContext.thumb.setPlayerPlaying(false);
+            AppContext.preview.setPlayerPlaying(false);
             this.clearControlsTimer();
             if (this.error === '') {
               this.error = this.playbackStarted ? '播放中断：网络或文件不可用' : '无法播放';
@@ -167,7 +189,14 @@ export struct PlayerPage {
           } else if (state === 'paused' || state === 'completed' || state === 'released') {
             this.playing = false;
             AppContext.thumb.setPlayerPlaying(false);
+            AppContext.preview.setPlayerPlaying(false);
             this.clearControlsTimer();
+            if (state === 'completed' && !this.disposed && AppContext.queue.hasNext()) {
+              this.advanceNext().catch((err: Error) => {
+                this.getUIContext().getPromptAction().showToast({ message: '无法播放下一项' });
+                console.warn(`自动连播失败: ${err.message}`);
+              });
+            }
           }
         },
         onError: (message: string, code: number) => {
@@ -181,6 +210,7 @@ export struct PlayerPage {
               return;
             }
             this.error = '该视频格式/编码不被系统播放器支持（5400106）';
+            this.refineError();
             return;
           }
           // Any other error interrupts playback: stop the UI and let the
@@ -188,7 +218,11 @@ export struct PlayerPage {
           // or the underlying file going away).
           this.playing = false;
           AppContext.thumb.setPlayerPlaying(false);
+          AppContext.preview.setPlayerPlaying(false);
           this.error = this.playbackStarted ? '播放中断：网络或文件不可用' : message;
+          if (!this.playbackStarted) {
+            this.refineError();
+          }
         }
       };
       await this.engine.prepare(target, callbacks);
@@ -210,6 +244,9 @@ export struct PlayerPage {
         }
         if (this.engine.duration() > 0) {
           this.durationMs = this.engine.duration();
+        }
+        if (!this.previewStarted && this.durationMs > 0 && this.source !== undefined) {
+          this.startPreview();
         }
         this.saveProgress(false);
       }, 500);
@@ -248,11 +285,13 @@ export struct PlayerPage {
   }
 
   private async retryPlaybackAsync(): Promise<void> {
+    this.cancelPreview();
     if (this.timer >= 0) {
       clearInterval(this.timer);
       this.timer = -1;
     }
     AppContext.thumb.setPlayerPlaying(false);
+    AppContext.preview.setPlayerPlaying(false);
     this.playing = false;
     this.isDragging = false;
     this.positionMs = 0;
@@ -291,9 +330,188 @@ export struct PlayerPage {
     await this.startPlayback();
   }
 
+  // Adds the probe's finding to an open-failure message (container/codec/audio
+  // risk). Best effort: a failed probe leaves the original message intact.
+  private refineError(): void {
+    if (this.source === undefined || this.disposed || this.refiningError) {
+      return;
+    }
+    this.refiningError = true;
+    const item: MediaItem = {
+      sourceId: this.params.sourceId,
+      path: this.params.path,
+      name: this.basename(this.params.path),
+      size: this.fileSize,
+      isDir: false,
+      playable: true
+    };
+    AppContext.compat.check(this.source, item).then((decision) => {
+      this.refiningError = false;
+      if (!this.disposed) {
+        this.error = `${this.error}｜${AppContext.compat.describe(decision)}`;
+      }
+    }).catch((err: Error) => {
+      this.refiningError = false;
+      console.warn(`兼容性细化失败: ${err.message}`);
+    });
+  }
+
+  private startPreview(): void {
+    if (this.previewStarted || this.source === undefined || this.durationMs <= 0) {
+      return;
+    }
+    this.previewStarted = true;
+    const epoch = ++this.previewEpoch;
+    const uris: string[] = [];
+    let started = false;
+    const item: MediaItem = {
+      sourceId: this.params.sourceId,
+      path: this.params.path,
+      name: this.basename(this.params.path),
+      size: this.fileSize,
+      isDir: false,
+      playable: true
+    };
+    AppContext.preview.start(this.source, item, this.durationMs,
+      (index: number, uri: string) => {
+        if (this.disposed || epoch !== this.previewEpoch) {
+          return;
+        }
+        uris[index] = uri;
+        if (started) {
+          this.previewUris = uris.slice();
+        }
+      }).then((session: PreviewSession) => {
+        if (this.disposed || epoch !== this.previewEpoch) {
+          session.cancel();
+          return;
+        }
+        started = true;
+        for (let i = 0; i < session.count; i++) {
+          if (uris[i] === undefined) {
+            uris[i] = '';
+          }
+        }
+        this.previewSession = session;
+        this.previewCount = session.count;
+        this.previewIntervalMs = session.intervalMs;
+        this.previewUris = uris.slice();
+      }).catch((err: Error) => {
+        this.previewStarted = false;
+        console.warn(`启动预览失败: ${err.message}`);
+      });
+  }
+
+  private cancelPreview(): void {
+    this.previewStarted = false;
+    this.previewEpoch++;
+    if (this.previewSession !== undefined) {
+      this.previewSession.cancel();
+      this.previewSession = undefined;
+    }
+    this.previewUris = [];
+    this.previewCount = 0;
+    this.previewIntervalMs = 0;
+  }
+
+  // Releases the engine and the source stream, then rebuilds for another file.
+  // Mirrors retryPlaybackAsync's teardown; the final progress save is skipped
+  // because this session already ended (state 'completed').
+  private async teardownPlayback(): Promise<void> {
+    this.cancelPreview();
+    if (this.timer >= 0) {
+      clearInterval(this.timer);
+      this.timer = -1;
+    }
+    AppContext.thumb.setPlayerPlaying(false);
+    AppContext.preview.setPlayerPlaying(false);
+    this.playing = false;
+    this.isDragging = false;
+    this.positionMs = 0;
+    this.durationMs = 0;
+    this.fileSize = 0;
+    this.lastSavedMs = -1;
+    this.pendingSeekMs = -1;
+    this.resumeSeekPending = false;
+    this.autoPlayScheduled = false;
+    this.restartPending = false;
+    this.playbackStarted = false;
+    this.error = '';
+    const target = this.currentTarget;
+    this.currentTarget = undefined;
+    try {
+      await this.engine.release();
+    } catch (e) {
+      console.warn(`切换: 释放播放器失败: ${(e as Error).message}`);
+    }
+    if (target !== undefined && this.source !== undefined) {
+      try {
+        await this.source.releasePlayback(target);
+      } catch (e) {
+        console.warn(`切换: 释放播放流失败: ${(e as Error).message}`);
+      }
+    }
+    this.source = undefined;
+  }
+
+  private async switchToUnlocked(item: QueueItem): Promise<void> {
+    await this.teardownPlayback();
+    this.params = { sourceId: item.sourceId, path: item.path };
+    this.title = item.path;
+    await this.startPlayback();
+  }
+
+  private async switchTo(item: QueueItem): Promise<void> {
+    if (this.advancing || this.disposed) {
+      return;
+    }
+    this.advancing = true;
+    try {
+      await this.switchToUnlocked(item);
+    } finally {
+      this.advancing = false;
+    }
+  }
+
+  // Advancing the queue index and rebuilding the pipeline are one guarded
+  // operation: a second 'completed' or a queue tap cannot consume the next
+  // item while the previous teardown is still awaiting.
+  private async advanceNext(): Promise<boolean> {
+    if (this.advancing || this.disposed) {
+      return false;
+    }
+    this.advancing = true;
+    try {
+      const next = AppContext.queue.next();
+      if (next === undefined) {
+        return false;
+      }
+      await this.switchToUnlocked(next);
+      return true;
+    } finally {
+      this.advancing = false;
+    }
+  }
+
+  private async playNext(): Promise<void> {
+    if (this.advancing) {
+      return;
+    }
+    if (!AppContext.queue.hasNext()) {
+      this.getUIContext().getPromptAction().showToast({ message: '已经是最后一项' });
+      return;
+    }
+    const started = await this.advanceNext();
+    if (!started) {
+      this.getUIContext().getPromptAction().showToast({ message: '已经是最后一项' });
+    }
+  }
+
   aboutToDisappear(): void {
     // Playback is over for this page; let queued thumbnail jobs run unimpeded.
+    this.cancelPreview();
     AppContext.thumb.setPlayerPlaying(false);
+    AppContext.preview.setPlayerPlaying(false);
     // Stop holding the screen on; runs while `disposed` is still false so the
     // guard below lets the call through.
     this.setKeepScreenOn(false);
@@ -823,12 +1041,15 @@ export struct PlayerPage {
           }
         } else if (this.showControls || this.locked) {
           PlayerControls({
-            title: this.params.path,
+            title: this.title,
             positionMs: this.positionMs,
             durationMs: this.durationMs,
             playing: this.playing,
             locked: this.locked,
             currentSpeed: this.speed,
+            previewUris: this.previewUris,
+            previewIntervalMs: this.previewIntervalMs,
+            previewCount: this.previewCount,
             onBack: () => this.pathStack.pop(),
             onTogglePlay: () => {
               this.touchControls();
@@ -909,6 +1130,21 @@ export struct PlayerPage {
               this.showMore = false;
               this.restartFromBeginning();
             })
+            if (AppContext.queue.hasNext()) {
+              Button('下一集').width('100%').onClick(() => {
+                this.showMore = false;
+                this.playNext().catch((err: Error) => {
+                  console.warn(`下一集失败: ${err.message}`);
+                });
+              })
+            }
+            if (AppContext.queue.list().length > 0) {
+              Button('播放队列').width('100%').onClick(() => {
+                this.showMore = false;
+                this.queueItems = AppContext.queue.list();
+                this.queueVisible = true;
+              })
+            }
             Button('关闭').width('100%').onClick(() => this.showMore = false)
           }
           .width(180)
@@ -916,6 +1152,60 @@ export struct PlayerPage {
           .backgroundColor('#CC000000')
           .borderRadius(12)
           .position({ x: '55%', y: '18%' })
+        }
+        if (this.queueVisible) {
+          Column({ space: 8 }) {
+            Row({ space: 8 }) {
+              Text('播放队列').fontSize(16).fontColor(Color.White).layoutWeight(1)
+              Button('关闭').onClick(() => this.queueVisible = false)
+            }.width('100%')
+            List({ space: 6 }) {
+              ForEach(this.queueItems, (item: QueueItem, index: number) => {
+                ListItem() {
+                  Row({ space: 8 }) {
+                    Text(item.name).fontSize(13).fontColor(Color.White).maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                    if (index === AppContext.queue.currentIndex()) {
+                      Text('播放中').fontSize(10).fontColor('#2a7')
+                    }
+                    Button('移除')
+                      .fontSize(10)
+                      .height(22)
+                      .backgroundColor('#33FFFFFF')
+                      .hitTestBehavior(HitTestMode.Block)
+                      .onClick((event: ClickEvent) => {
+                        const ev = event as ClickEventWithPropagation;
+                        if (ev.stopPropagation !== undefined) {
+                          ev.stopPropagation();
+                        }
+                        AppContext.queue.remove(index);
+                        this.queueItems = AppContext.queue.list();
+                      })
+                  }
+                  .width('100%')
+                  .padding(8)
+                  .backgroundColor(index === AppContext.queue.currentIndex() ? '#33444444' : '#22000000')
+                }.onClick(() => {
+                  if (index === AppContext.queue.currentIndex()) {
+                    this.queueVisible = false;
+                    return;
+                  }
+                  const target = AppContext.queue.jump(index);
+                  if (target !== undefined) {
+                    this.queueVisible = false;
+                    this.switchTo(target).catch((err: Error) => {
+                      console.warn(`切换队列项失败: ${err.message}`);
+                    });
+                  }
+                })
+              }, (item: QueueItem) => `${item.sourceId}|${item.path}`)
+            }.height(260).width('100%')
+          }
+          .width('80%')
+          .padding(16)
+          .backgroundColor('#CC111111')
+          .borderRadius(12)
+          .position({ x: '10%', y: '20%' })
         }
       }.width('100%').height('100%').backgroundColor(Color.Black)
     }

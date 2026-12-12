@@ -366,9 +366,9 @@ export struct RecentAddedPage {
   }
 
   // Card width by breakpoint: 1 per row on phones, 2 on small tablets, 3 on
-  // large tablets/landscape. A wrapping Flex is used instead of a Grid because
-  // the sections already live inside a scrolling List; a nested Grid would
-  // claim its own scrolling and collapse to an ambiguous height.
+  // large tablets/landscape, 5 above 1200vp. A wrapping Flex is used instead of
+  // a Grid because the sections already live inside a scrolling List; a nested
+  // Grid would claim its own scrolling and collapse to an ambiguous height.
   private recentItemWidth(): string {
     if (this.windowWidth < 600) {
       return '100%';
@@ -376,7 +376,10 @@ export struct RecentAddedPage {
     if (this.windowWidth < 840) {
       return '50%';
     }
-    return '33.3%';
+    if (this.windowWidth <= 1200) {
+      return '33.3%';
+    }
+    return '20%';
   }
 
   // Group headers stay outside the wrapping row so they span the full width.

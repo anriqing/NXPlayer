@@ -17,6 +17,9 @@ export struct BrowsePage {
   // Paths of entries flagged NEW by the source's recent index. Recomputed on
   // every load(); a file only qualifies once a scan has indexed it.
   @State newPaths: string[] = [];
+  // Every ancestor directory of a NEW file, so a folder leading down to new
+  // content is flagged too (e.g. a/b/c.mkv marks a and a/b; never root '').
+  @State newDirs: string[] = [];
   @State loading: boolean = false;
   @State refreshing: boolean = false;
   @State error: string = '';
@@ -29,15 +32,27 @@ export struct BrowsePage {
     await this.reload();
   }
 
-  // 1 column below 600vp, 2 through 840vp, 3 above it.
+  // 1 column below 600vp, 2 through 840vp, 3 through 1200vp, 5 above (tablets
+  // and desktop-sized windows get a denser grid; phones stay 1–2 columns).
   private columns(): string {
     if (this.windowWidth < 600) {
       return '1fr';
     }
-    if (this.windowWidth <= 840) {
+    if (this.windowWidth < 840) {
       return '1fr 1fr';
     }
-    return '1fr 1fr 1fr';
+    if (this.windowWidth <= 1200) {
+      return '1fr 1fr 1fr';
+    }
+    return '1fr 1fr 1fr 1fr 1fr';
+  }
+
+  // NEW lookup for one row: files consult newPaths, directories newDirs.
+  private isNewPath(item: MediaItem): boolean {
+    if (item.isDir) {
+      return this.newDirs.includes(item.path);
+    }
+    return this.newPaths.includes(item.path);
   }
 
   // Records/clears a source-level connection failure so the sources list can
@@ -101,15 +116,18 @@ export struct BrowsePage {
   // Recent Added scans). A corrupt index is ignored: the next scan rebuilds it,
   // and no badge is better than a wrong one.
   private loadNewPaths(source: Source): void {
-    // No completed baseline means the source has never been scanned; every
-    // indexed entry would otherwise read as new, so show no badges at all.
+    // No completed baseline (including a partial one) means the source has
+    // never been scanned; every indexed entry would otherwise read as new, so
+    // show no badges at all.
     if (source.baselineAt === undefined) {
       this.newPaths = [];
+      this.newDirs = [];
       return;
     }
     const loaded = AppContext.recentIndex.load(source.id);
     if (loaded.corrupted) {
       this.newPaths = [];
+      this.newDirs = [];
       return;
     }
     const baselineAt = source.baselineAt;
@@ -121,6 +139,28 @@ export struct BrowsePage {
       }
     }
     this.newPaths = paths;
+    this.newDirs = this.collectNewDirs(paths);
+  }
+
+  // Ancestor directories of every NEW file, de-duplicated and excluding the
+  // root '' so the current folder itself never counts. Paths are relative and
+  // '/'-separated (a/b/c.mkv -> a, a/b).
+  private collectNewDirs(paths: string[]): string[] {
+    const dirs: string[] = [];
+    const seen: Set<string> = new Set();
+    for (const p of paths) {
+      const parts = p.split('/');
+      let prefix = '';
+      // Skip the last segment: it is the file, not a directory.
+      for (let i = 0; i < parts.length - 1; i++) {
+        prefix = prefix === '' ? parts[i] : `${prefix}/${parts[i]}`;
+        if (prefix !== '' && !seen.has(prefix)) {
+          seen.add(prefix);
+          dirs.push(prefix);
+        }
+      }
+    }
+    return dirs;
   }
 
   // Hard refresh: a dead SMB session can be handed back by the caches, so drop
@@ -187,15 +227,15 @@ export struct BrowsePage {
                   VideoCard({
                     item: item,
                     thumbUri: '',
-                    isNew: !item.isDir && this.newPaths.includes(item.path),
+                    isNew: this.isNewPath(item),
                     source: this.source,
                     onOpen: () => this.open(item)
                   })
                 }
-              }, (item: MediaItem) => `${item.path}|${this.newPaths.includes(item.path) ? 1 : 0}`)
+              }, (item: MediaItem) => `${item.path}|${this.isNewPath(item) ? 1 : 0}`)
             }
             .columnsTemplate(this.columns())
-            .columnsGap(12).rowsGap(12).padding(12).layoutWeight(1)
+            .columnsGap(8).rowsGap(8).padding(8).layoutWeight(1)
           } else {
             List({ space: 8 }) {
               ForEach(this.items, (item: MediaItem) => {
@@ -206,7 +246,7 @@ export struct BrowsePage {
                       Row({ space: 6 }) {
                         Text(item.name).fontSize(15).maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-                        if (!item.isDir && this.newPaths.includes(item.path)) {
+                        if (this.isNewPath(item)) {
                           Text('NEW').fontSize(9).fontColor(Color.White).backgroundColor('#2a7')
                             .padding({ left: 4, right: 4, top: 1, bottom: 1 }).borderRadius(3)
                         }
@@ -220,7 +260,7 @@ export struct BrowsePage {
                     }
                   }.padding(10)
                 }.onClick(() => this.open(item))
-              }, (item: MediaItem) => `${item.path}|${this.newPaths.includes(item.path) ? 1 : 0}`)
+              }, (item: MediaItem) => `${item.path}|${this.isNewPath(item) ? 1 : 0}`)
             }.layoutWeight(1).padding({ left: 12, right: 12 })
           }
         }

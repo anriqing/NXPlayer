@@ -197,6 +197,24 @@ export class ThumbnailService {
     }
   }
 
+  // HarmonyOS throws "File exists" from mkdirSync when the directory already
+  // exists (e.g. after Settings cleared the files but left the dir behind), so
+  // only create it when missing and treat a lost race as success.
+  private ensureDir(): void {
+    const dir = this.dir();
+    if (dir === '' || fs.accessSync(dir)) {
+      return;
+    }
+    try {
+      fs.mkdirSync(dir, true);
+    } catch (e) {
+      // Another write may have created it between the check and the mkdir.
+      if (!fs.accessSync(dir)) {
+        throw e as Error;
+      }
+    }
+  }
+
   private async generate(job: QueueItem): Promise<string> {
     const target = await job.source.openForFrame(job.item.path);
     let pixelMap: image.PixelMap | undefined = undefined;
@@ -211,7 +229,7 @@ export class ThumbnailService {
       } finally {
         packer.release();
       }
-      fs.mkdirSync(this.dir(), true);
+      this.ensureDir();
       const path = job.path;
       // Unique temp name per job: a fixed `${path}.tmp` can survive a crash and
       // then make every later write fail with "File exists". The suffix keeps
@@ -224,6 +242,16 @@ export class ThumbnailService {
         fs.writeSync(fd, data);
       } finally {
         fs.closeSync(fd);
+      }
+      // Some platforms refuse rename onto an existing target; drop it first so
+      // the temp file can take its place. The temp+rename write stays atomic
+      // for the reader: the final key is absent only for an instant.
+      if (fs.accessSync(path)) {
+        try {
+          fs.unlinkSync(path);
+        } catch (e) {
+          // Best effort; rename below reports the real failure if any.
+        }
       }
       fs.renameSync(tmp, path);
       return fileUri.getUriFromPath(path);
@@ -260,45 +288,54 @@ export class ThumbnailService {
   }
 
   // Deletes least-recently-modified thumbnails until the cache fits maxBytes,
-  // and drops any leftover temp file from an interrupted write.
+  // and drops any leftover temp file from an interrupted write. Best-effort:
+  // listing/unlinking can fail (locked or vanished dir) and must never throw to
+  // the caller, which still treats the cache as cleared and retries later.
   async cleanup(maxBytes: number): Promise<void> {
     const dir = this.dir();
-    if (dir === '' || !fs.accessSync(dir)) {
+    if (dir === '') {
       return;
     }
-    const files: CachedThumb[] = [];
-    for (const name of fs.listFileSync(dir)) {
-      const p = `${dir}/${name}`;
-      if (name.endsWith('.tmp')) {
-        try {
-          fs.unlinkSync(p);
-        } catch (e) {
-          // Best effort; the next cleanup retries.
+    try {
+      if (!fs.accessSync(dir)) {
+        return;
+      }
+      const files: CachedThumb[] = [];
+      for (const name of fs.listFileSync(dir)) {
+        const p = `${dir}/${name}`;
+        if (name.endsWith('.tmp')) {
+          try {
+            fs.unlinkSync(p);
+          } catch (e) {
+            // Best effort; the next cleanup retries.
+          }
+          continue;
         }
-        continue;
+        try {
+          const st = fs.statSync(p);
+          files.push({ path: p, size: st.size, mtime: st.mtime });
+        } catch (e) {
+          // Ignore entries that vanished or are not stat-able.
+        }
       }
-      try {
-        const st = fs.statSync(p);
-        files.push({ path: p, size: st.size, mtime: st.mtime });
-      } catch (e) {
-        // Ignore entries that vanished or are not stat-able.
+      files.sort((a, b) => a.mtime - b.mtime);
+      let total = 0;
+      for (const f of files) {
+        total += f.size;
       }
-    }
-    files.sort((a, b) => a.mtime - b.mtime);
-    let total = 0;
-    for (const f of files) {
-      total += f.size;
-    }
-    for (const f of files) {
-      if (total <= maxBytes) {
-        break;
+      for (const f of files) {
+        if (total <= maxBytes) {
+          break;
+        }
+        try {
+          fs.unlinkSync(f.path);
+          total -= f.size;
+        } catch (e) {
+          // Keep the estimate conservative if a delete fails.
+        }
       }
-      try {
-        fs.unlinkSync(f.path);
-        total -= f.size;
-      } catch (e) {
-        // Keep the estimate conservative if a delete fails.
-      }
+    } catch (e) {
+      console.warn(`清理缩略图缓存失败: ${(e as Error).message}`);
     }
   }
 }

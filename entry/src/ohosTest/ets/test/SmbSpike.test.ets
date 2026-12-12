@@ -41,6 +41,22 @@ function param(params: Record<string, string>, key: string): string {
   return value === undefined ? '' : value;
 }
 
+// Log a non-secret parameter only when it was supplied, so diagnostics never
+// imply a value the caller did not pass.
+function logParam(params: Record<string, string>, key: string): void {
+  const value = params[key];
+  if (value !== undefined) {
+    log(`${key}=${value}`);
+  }
+}
+
+// The password is never logged; only whether one was provided.
+function logPasswordPresence(params: Record<string, string>): void {
+  const value = params['password'];
+  const present = value !== undefined && value !== '';
+  log(`passwordPresent=${present}`);
+}
+
 function hasPreferredExtension(name: string): boolean {
   const lower = name.toLowerCase();
   for (const ext of PREFERRED_EXTENSIONS) {
@@ -97,10 +113,24 @@ async function measureRead(client: SmbClient, handle: number, offset: number,
 async function runSpike(): Promise<void> {
   const args = abilityDelegatorRegistry.getArguments();
   const params: Record<string, string> = args.parameters;
+
+  // Diagnostics: what did `aa test -s key value` actually deliver? The key list
+  // and non-secret values make a "skipped" run self-explanatory.
+  log(`params keys=[${Object.keys(params).sort().join(',')}]`);
+  logParam(params, 'host');
+  logParam(params, 'share');
+  logParam(params, 'port');
+  logParam(params, 'root');
+  logParam(params, 'user');
+  logPasswordPresence(params);
+
   const host = param(params, 'host');
   const share = param(params, 'share');
 
   if (host === '' || share === '') {
+    if (host === '') {
+      log('parameters empty');
+    }
     log('skipped (no parameters)');
     return;
   }

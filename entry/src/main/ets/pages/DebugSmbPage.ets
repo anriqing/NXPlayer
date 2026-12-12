@@ -1,15 +1,18 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { setSmbCacheDir } from '@ohos/libsmbclient';
 import { SmbClient, SmbCredential, SmbEntry } from '../service/smb/SmbClient';
-import { Libsmb2Adapter } from '../service/smb/Libsmb2Adapter';
-import { LibsmbclientAdapter } from '../service/smb/LibsmbclientAdapter';
+import { SmbClientFactory } from '../service/smb/SmbClientFactory';
 import { Source } from '../model/Types';
 
 const TAG: string = 'SmbSpike';
 const DOMAIN: number = 0x0001;
+// Read cap, kept in sync with HybridSmbAdapter.MAX_READ_BYTES (8 MiB).
+const READ_BYTES: number = 8 * 1024 * 1024;
 
-// Temporary spike page for SMB candidate measurement (M0). It is kept until
-// on-device measurement selects an adapter, then removed with the debug route.
+// Temporary spike page for the M0 hybrid SMB measurement. It times real network
+// operations (list + random reads through the hybrid adapter) and logs MiB/s
+// under the SmbSpike tag. Credentials are entered by the user and never logged.
+// Kept until on-device measurement is recorded, then removed with the debug route.
 @Entry
 @Component
 struct DebugSmbPage {
@@ -18,7 +21,6 @@ struct DebugSmbPage {
   @State user: string = '';
   @State password: string = '';
   @State log: string = '';
-  @State candidate: number = 0;
 
   aboutToAppear(): void {
     try {
@@ -36,23 +38,21 @@ struct DebugSmbPage {
     hilog.info(DOMAIN, TAG, '%{public}s', line);
   }
 
-  private makeAdapter(cred: SmbCredential): SmbClient {
-    if (this.candidate === 1) {
-      return new LibsmbclientAdapter(cred);
-    }
-    return new Libsmb2Adapter(cred);
-  }
-
-  private candidateName(): string {
-    return this.candidate === 1 ? '@ohos/libsmbclient' : '@isaced/libsmb2-ohos';
+  private async timeRead(adapter: SmbClient, token: number, offset: number,
+    length: number, label: string): Promise<void> {
+    const start = Date.now();
+    const data = await adapter.read(token, offset, length);
+    const elapsed = Date.now() - start;
+    const mib = data.byteLength / (1024 * 1024);
+    const mibPerSec = elapsed > 0 ? (mib * 1000 / elapsed).toFixed(2) : 'n/a';
+    this.logLine(`read @${label} off=${offset} ${data.byteLength}B in ${elapsed}ms (${mibPerSec} MiB/s)`);
   }
 
   private async runSpike(): Promise<void> {
-    const name = this.candidateName();
-    this.logLine(`candidate ${name}`);
+    this.logLine('adapter HybridSmbAdapter (libsmb2 metadata + libsmbclient reads)');
     const started = Date.now();
     const cred: SmbCredential = { user: this.user, password: this.password, domain: '' };
-    const adapter = this.makeAdapter(cred);
+    const adapter: SmbClient = SmbClientFactory.create(cred);
     const fakeSource: Source = {
       id: 'debug',
       type: 'smb',
@@ -72,26 +72,28 @@ struct DebugSmbPage {
       const entries = await adapter.list('');
       this.logLine(`list ${entries.length} entries in ${Date.now() - listStart}ms`);
 
-      const file = entries.find((e: SmbEntry) => !e.isDir);
-      if (file !== undefined) {
-        const info = await adapter.stat(file.path);
-        this.logLine(`stat size=${info.size} mtime=${info.mtime === undefined ? 'none' : info.mtime}`);
-        const want = Math.min(1024 * 1024, info.size);
-        if (want > 0) {
-          const handle = await adapter.open(file.path);
-          const readStart = Date.now();
-          const data = await adapter.read(handle, 0, want);
-          const elapsed = Date.now() - readStart;
-          const mib = data.byteLength / (1024 * 1024);
-          const mibPerSec = elapsed > 0 ? (mib * 1000 / elapsed).toFixed(2) : 'n/a';
-          this.logLine(`read ${data.byteLength} bytes in ${elapsed}ms (${mibPerSec} MiB/s)`);
-          await adapter.close(handle);
-        } else {
-          this.logLine('first file is empty, read skipped');
-        }
-      } else {
-        this.logLine('no file at share root, read skipped');
+      const file = entries.find((e: SmbEntry) => !e.isDir && e.size > 0);
+      if (file === undefined) {
+        this.logLine('no non-empty file at share root, reads skipped');
+        return;
       }
+      const token = await adapter.open(file.path);
+      this.logLine(`open ${file.name} size=${file.size}`);
+
+      // Head read: real network I/O, clamped to file size and the 8 MiB cap.
+      const headLen = Math.min(READ_BYTES, file.size);
+      await this.timeRead(adapter, token, 0, headLen, 'head');
+
+      // Mid-file random read at ~50% offset.
+      const halfOffset = Math.floor(file.size / 2);
+      const halfLen = Math.min(READ_BYTES, file.size - halfOffset);
+      if (halfLen > 0) {
+        await this.timeRead(adapter, token, halfOffset, halfLen, '50%');
+      } else {
+        this.logLine('file too small for a 50% offset read');
+      }
+
+      await adapter.close(token);
       this.logLine(`total ${Date.now() - started}ms`);
     } catch (e) {
       this.logLine(`error: ${(e as Error).message}`);
@@ -115,10 +117,6 @@ struct DebugSmbPage {
         .onChange((v: string) => this.user = v)
       TextInput({ placeholder: 'password', text: this.password }).type(InputType.Password)
         .onChange((v: string) => this.password = v)
-      Select([{ value: '@isaced/libsmb2-ohos' }, { value: '@ohos/libsmbclient' }])
-        .selected(this.candidate)
-        .value(this.candidateName())
-        .onSelect((index: number) => this.candidate = index)
       Button('Run Spike').onClick(() => {
         this.log = '';
         this.runSpike();

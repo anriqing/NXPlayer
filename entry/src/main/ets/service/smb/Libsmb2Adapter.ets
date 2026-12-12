@@ -8,19 +8,15 @@ import { Source } from '../../model/Types';
 import { SmbClient, SmbCredential, SmbEntry } from './SmbClient';
 
 // libsmb2-ohos v0.2.0 has no random-access file API: it only exposes
-// readFile(path, maxBytes) which loads a whole file into memory (limit 1 GiB).
-// Handle-based open/read below is emulated by buffering the full file, which is
-// adequate for the M0 spike but not for large video streaming; this limitation
-// is recorded in docs/spike/smb-selection.md and is part of the pending
-// on-device selection measurement.
-const MAX_FILE_BYTES: number = 1024 * 1024 * 1024;
-
+// readFile(path, maxBytes), which loads a whole file into memory (limit 1 GiB).
+// That whole-file read is NOT used anywhere in the client path (it cannot back
+// large-video streaming). This adapter is now metadata-only (list/stat, which
+// provide size and millisecond mtime); random reads are served by
+// HybridSmbAdapter via libsmbclient. See docs/spike/smb-selection.md.
 export class Libsmb2Adapter implements SmbClient {
   private credential: SmbCredential;
   private client: LibSmbClient | undefined = undefined;
   private root: string = '';
-  private buffers: Map<number, ArrayBuffer> = new Map();
-  private nextHandle: number = 1;
 
   constructor(credential: SmbCredential) {
     this.credential = credential;
@@ -89,27 +85,21 @@ export class Libsmb2Adapter implements SmbClient {
     };
   }
 
-  async open(path: string): Promise<number> {
-    const data = await this.requireClient().readFile(this.full(path), MAX_FILE_BYTES);
-    const handle = this.nextHandle++;
-    this.buffers.set(handle, data);
-    return handle;
+  // Random-access reads are intentionally unsupported here. libsmb2-ohos 0.2.0
+  // can only read a whole file into memory, which is unsuitable for streaming.
+  async open(_path: string): Promise<number> {
+    throw new Error('Libsmb2Adapter is metadata-only; random reads use HybridSmbAdapter');
   }
 
-  async read(handle: number, offset: number, length: number): Promise<ArrayBuffer> {
-    const data = this.buffers.get(handle);
-    if (data === undefined) {
-      throw new Error('SMB file handle not open');
-    }
-    return data.slice(offset, Math.min(offset + length, data.byteLength));
+  async read(_handle: number, _offset: number, _length: number): Promise<ArrayBuffer> {
+    throw new Error('Libsmb2Adapter is metadata-only; random reads use HybridSmbAdapter');
   }
 
-  async close(handle: number): Promise<void> {
-    this.buffers.delete(handle);
+  async close(_handle: number): Promise<void> {
+    // No handle is ever opened by this adapter.
   }
 
   async disconnect(): Promise<void> {
-    this.buffers.clear();
     if (this.client !== undefined) {
       this.client.disconnectShare();
       this.client = undefined;

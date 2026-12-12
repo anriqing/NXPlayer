@@ -14,22 +14,44 @@ export class PlayerEngine {
   private player: media.AVPlayer | undefined = undefined;
   private surfaceId: string = '';
   private currentTarget: PlaybackTarget | undefined = undefined;
+  // The SDK only accepts surfaceId while the player is in the `initialized`
+  // state, and prepare() must be called exactly once. Both the stateChange
+  // handler and attachSurface may race to start preparation, so this flag
+  // makes whichever path arrives first the winner.
+  private preparedRequested: boolean = false;
 
   attachSurface(surfaceId: string): void {
     this.surfaceId = surfaceId;
-    if (this.player !== undefined) {
+    if (this.player !== undefined && this.player.state === 'initialized') {
       this.player.surfaceId = surfaceId;
+      this.requestPrepare();
     }
+  }
+
+  private requestPrepare(): void {
+    if (this.preparedRequested || this.player === undefined) {
+      return;
+    }
+    this.preparedRequested = true;
+    this.player.prepare().catch((err: BusinessError) => {
+      console.warn(`prepare 失败: ${err.message}`);
+    });
   }
 
   async prepare(target: PlaybackTarget, callbacks: PlayerCallbacks): Promise<void> {
     this.currentTarget = target;
+    this.preparedRequested = false;
     const player = await media.createAVPlayer();
     this.player = player;
     player.on('stateChange', (state: media.AVPlayerState) => {
       callbacks.onState(state);
       if (state === 'initialized') {
-        player.prepare();
+        // Wait for the surface before preparing; if it is already known, bind it
+        // now (this is the only state where surfaceId may be assigned).
+        if (this.surfaceId !== '') {
+          player.surfaceId = this.surfaceId;
+          this.requestPrepare();
+        }
       } else if (state === 'prepared') {
         player.play();
       }
@@ -37,9 +59,6 @@ export class PlayerEngine {
     player.on('error', (err: BusinessError) => {
       callbacks.onError(`无法播放（错误码 ${err.code}）`);
     });
-    if (this.surfaceId !== '') {
-      player.surfaceId = this.surfaceId;
-    }
     player.url = target.kind === TargetKind.HTTP ? target.url : `fd://${target.fd}`;
   }
 
@@ -65,15 +84,22 @@ export class PlayerEngine {
 
   async seek(ms: number): Promise<void> {
     if (this.player !== undefined) {
-      await this.player.seek(ms, media.SeekMode.SEEK_PREV_SYNC);
+      try {
+        await this.player.seek(ms, media.SeekMode.SEEK_PREV_SYNC);
+      } catch (err) {
+        console.warn(`seek 失败: ${(err as BusinessError).message}`);
+      }
     }
   }
 
   // API 26 exposes setPlaybackRate(rate: number) for arbitrary speeds;
   // setPlaybackSpeed does not exist on this SDK's AVPlayer.
-  async setSpeed(speed: number): Promise<void> {
+  // `rate` is a playback speed multiplier (1.0 is normal speed), clamped to the
+  // range AVPlayer reliably supports.
+  async setSpeed(rate: number): Promise<void> {
     if (this.player !== undefined) {
-      this.player.setPlaybackRate(speed);
+      const clamped = Math.min(8.0, Math.max(0.125, rate));
+      this.player.setPlaybackRate(clamped);
     }
   }
 

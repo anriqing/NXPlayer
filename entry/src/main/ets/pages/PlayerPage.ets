@@ -18,10 +18,12 @@ export struct PlayerPage {
   @State playing: boolean = false;
   @State showControls: boolean = true;
   @State error: string = '';
+  @State isDragging: boolean = false;
   private engine: PlayerEngine = new PlayerEngine();
   private source: MediaSource | undefined = undefined;
   private currentTarget: PlaybackTarget | undefined = undefined;
   private timer: number = -1;
+  private disposed: boolean = false;
   private xController: XComponentController = new XComponentController();
 
   async aboutToAppear(): Promise<void> {
@@ -30,39 +32,79 @@ export struct PlayerPage {
       this.error = '来源不存在';
       return;
     }
-    const credential = await AppContext.credentials.get(source.id);
-    const cred: SmbCredential = credential === undefined
-      ? { user: '', password: '', domain: '' }
-      : credential;
-    this.source = await MediaSourceFactory.create(source, AppContext.httpServer, cred);
-    const target = await this.source.openForPlayback(this.params.path);
-    this.currentTarget = target;
-    const callbacks: PlayerCallbacks = {
-      onState: (state: string) => {
-        if (state === 'prepared') {
+    try {
+      const credential = await AppContext.credentials.get(source.id);
+      if (this.disposed) {
+        return;
+      }
+      const cred: SmbCredential = credential === undefined
+        ? { user: '', password: '', domain: '' }
+        : credential;
+      const mediaSource = await MediaSourceFactory.create(source, AppContext.httpServer, cred);
+      this.source = mediaSource;
+      if (this.disposed) {
+        return;
+      }
+      const target = await mediaSource.openForPlayback(this.params.path);
+      if (this.disposed) {
+        await mediaSource.releasePlayback(target);
+        return;
+      }
+      this.currentTarget = target;
+      const callbacks: PlayerCallbacks = {
+        onState: (state: string) => {
+          if (state === 'prepared') {
+            this.durationMs = this.engine.duration();
+          } else if (state === 'playing') {
+            this.playing = true;
+          } else if (state === 'paused' || state === 'completed') {
+            this.playing = false;
+          }
+        },
+        onError: (message: string) => {
+          this.error = message;
+        }
+      };
+      await this.engine.prepare(target, callbacks);
+      if (this.disposed) {
+        // The page went away while prepare() was resolving; make sure the
+        // AVPlayer and the opened stream do not leak.
+        await this.engine.release();
+        await mediaSource.releasePlayback(target);
+        this.currentTarget = undefined;
+        return;
+      }
+      this.timer = setInterval(() => {
+        if (this.isDragging) {
+          return;
+        }
+        this.positionMs = this.engine.position();
+        if (this.engine.duration() > 0) {
           this.durationMs = this.engine.duration();
-          this.playing = true;
         }
-        if (state === 'completed') {
-          this.playing = false;
+      }, 500);
+    } catch (e) {
+      if (!this.disposed) {
+        this.error = `无法打开视频：${(e as Error).message}`;
+      }
+      const target = this.currentTarget;
+      this.currentTarget = undefined;
+      if (target !== undefined && this.source !== undefined) {
+        try {
+          await this.source.releasePlayback(target);
+        } catch (releaseErr) {
+          console.warn(`释放播放流失败: ${(releaseErr as Error).message}`);
         }
-      },
-      onError: (message: string) => {
-        this.error = message;
       }
-    };
-    await this.engine.prepare(target, callbacks);
-    this.timer = setInterval(() => {
-      this.positionMs = this.engine.position();
-      if (this.engine.duration() > 0) {
-        this.durationMs = this.engine.duration();
-      }
-    }, 500);
+      await this.engine.release();
+    }
   }
 
   aboutToDisappear(): void {
+    this.disposed = true;
     if (this.timer >= 0) {
       clearInterval(this.timer);
+      this.timer = -1;
     }
     const target = this.currentTarget;
     this.currentTarget = undefined;
@@ -70,12 +112,16 @@ export struct PlayerPage {
       if (this.source !== undefined && target !== undefined) {
         await this.source.releasePlayback(target);
       }
+    }).catch((err: Error) => {
+      console.warn(`释放播放器失败: ${err.message}`);
     });
   }
 
   private jump(deltaMs: number): void {
     const next = Math.max(0, Math.min(this.durationMs, this.engine.position() + deltaMs));
-    this.engine.seek(next);
+    this.engine.seek(next).catch((err: Error) => {
+      console.warn(`跳转失败: ${err.message}`);
+    });
     this.positionMs = next;
   }
 
@@ -101,17 +147,22 @@ export struct PlayerPage {
             playing: this.playing,
             onBack: () => this.pathStack.pop(),
             onTogglePlay: () => {
+              // `playing` is derived from AVPlayer stateChange events; just
+              // issue the command and let the engine state drive the icon.
               if (this.playing) {
                 this.engine.pause();
-                this.playing = false;
               } else {
                 this.engine.play();
-                this.playing = true;
               }
             },
             onSeek: (ms: number) => {
-              this.engine.seek(ms);
+              this.engine.seek(ms).catch((err: Error) => {
+                console.warn(`seek 失败: ${err.message}`);
+              });
               this.positionMs = ms;
+            },
+            onSeekStateChange: (dragging: boolean) => {
+              this.isDragging = dragging;
             },
             onJump: (deltaMs: number) => this.jump(deltaMs)
           })

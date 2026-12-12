@@ -48,7 +48,12 @@ export class LocalHttpServer {
         this.currentPort = p;
         return p;
       } catch (e) {
-        srv.off('connect');
+        // Release the candidate listener so a failed bind/verification cannot
+        // leave a server open behind us.
+        try {
+          await srv.close();
+        } catch (closeErr) {
+        }
       }
     }
     throw new Error('No free local port');
@@ -76,7 +81,7 @@ export class LocalHttpServer {
 
   private onConnection(client: socket.TCPSocketConnection): void {
     if (this.active >= Limits.HTTP_MAX_CONNECTIONS) {
-      client.close();
+      client.close().catch(() => {});
       return;
     }
     this.active++;
@@ -93,7 +98,7 @@ export class LocalHttpServer {
         handled = true;
         buffer = new Uint8Array(0);
         this.handleRequest(client, text.substring(0, end)).catch((err: BusinessError) => {
-          client.close();
+          client.close().catch(() => {});
         });
       }
     });
@@ -101,7 +106,7 @@ export class LocalHttpServer {
       this.active = Math.max(0, this.active - 1);
     });
     client.on('error', (err: BusinessError) => {
-      client.close();
+      client.close().catch(() => {});
     });
   }
 
@@ -155,24 +160,27 @@ export class LocalHttpServer {
     const extra = range.kind === RangeKind.OK ? `Content-Range: bytes ${start}-${end}/${entry.size}\r\n` : '';
     if (method === 'HEAD') {
       await this.sendHeaders(client, status, entry.name, length, extra);
-      client.close();
+      client.close().catch(() => {});
       return;
     }
     await this.sendHeaders(client, status, entry.name, length, extra);
+    // Stream the range chunk by chunk. Each read is bounded by CHUNK and by the
+    // WindowCache's own window budget (8 MB x 2), so memory never scales with
+    // the requested length, even for `Range: bytes=0-` or a plain GET.
+    let sent = 0;
+    const CHUNK = 1024 * 1024;
     try {
-      const data = new Uint8Array(await entry.cache.read(start, length));
-      let sent = 0;
-      while (sent < data.length) {
-        const n = Math.min(1024 * 1024, data.length - sent);
-        // slice() copies into a fresh, exactly-sized buffer; subarray().buffer
-        // would expose the whole backing buffer and resend prior chunks.
-        await client.send({ data: data.slice(sent, sent + n).buffer });
+      while (sent < length) {
+        const n = Math.min(CHUNK, length - sent);
+        const chunk = new Uint8Array(await entry.cache.read(start + sent, n));
+        await client.send({ data: chunk.buffer });
         sent += n;
       }
     } catch (e) {
-      await this.respond(client, 500, 'Internal Error', '', new Uint8Array(0));
+      // Headers are already on the wire; a second HTTP response here would be
+      // parsed as body bytes. Just drop the connection.
     } finally {
-      client.close();
+      client.close().catch(() => {});
     }
   }
 
@@ -187,12 +195,17 @@ export class LocalHttpServer {
   }
 
   private async respond(client: socket.TCPSocketConnection, status: number, reason: string, extra: string, body: Uint8Array): Promise<void> {
-    const head = `HTTP/1.1 ${status} ${reason}\r\n${extra}Content-Length: ${body.length}\r\nConnection: close\r\n\r\n`;
+    const head = `HTTP/1.1 ${status} ${reason}\r\n` +
+      `Content-Type: application/octet-stream\r\n` +
+      `Accept-Ranges: bytes\r\n` +
+      `${extra}` +
+      `Content-Length: ${body.length}\r\n` +
+      `Connection: close\r\n\r\n`;
     await client.send({ data: head });
     if (body.length > 0) {
       await client.send({ data: body.buffer });
     }
-    client.close();
+    client.close().catch(() => {});
   }
 
   async stop(): Promise<void> {

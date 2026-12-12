@@ -1,6 +1,9 @@
+import { media } from '@kit.MediaKit';
+import { window } from '@kit.ArkUI';
 import { AppContext } from '../common/AppContext';
 import { PlayerParams } from '../common/NavigationRoutes';
 import { PlayerEngine, PlayerCallbacks } from '../service/play/PlayerEngine';
+import { VolumeController } from '../service/play/VolumeController';
 import { MediaSource, PlaybackTarget } from '../service/media/MediaSource';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { SmbCredential } from '../service/smb/SmbClient';
@@ -22,7 +25,20 @@ export struct PlayerPage {
   @State showControls: boolean = true;
   @State error: string = '';
   @State isDragging: boolean = false;
+  @State locked: boolean = false;
+  @State speed: number = 1;
+  @State scaleIndex: number = 0;
+  @StorageProp('windowWidthVp') windowWidth: number = 360;
   private engine: PlayerEngine = new PlayerEngine();
+  private volume: VolumeController = new VolumeController((v: number) => this.engine.setVolume(v));
+  private startOffsetX: number = 0;
+  private startOffsetY: number = 0;
+  private seekBaseMs: number = 0;
+  private lastOffsetY: number = 0;
+  private gestureMode: string = '';
+  private mainWindow: window.Window | undefined = undefined;
+  private brightnessLevel: number = 0.5;
+  private brightnessLoaded: boolean = false;
   private source: MediaSource | undefined = undefined;
   private currentTarget: PlaybackTarget | undefined = undefined;
   private timer: number = -1;
@@ -115,6 +131,7 @@ export struct PlayerPage {
         }
         this.saveProgress(false);
       }, 500);
+      this.setKeepScreenOn(true);
     } catch (e) {
       if (!this.disposed) {
         this.error = `无法打开视频：${(e as Error).message}`;
@@ -133,6 +150,9 @@ export struct PlayerPage {
   }
 
   aboutToDisappear(): void {
+    // Stop holding the screen on; runs while `disposed` is still false so the
+    // guard below lets the call through.
+    this.setKeepScreenOn(false);
     // Save while the engine is still alive, before the release below. After
     // `disposed` is set no further progress is written. Forced so the final
     // position always reaches disk regardless of the throttle window.
@@ -213,6 +233,71 @@ export struct PlayerPage {
     }
   }
 
+  // Cycles the video scale through the three modes this SDK exposes. FIT
+  // stretches to the window; FIT_CROP preserves the aspect ratio while filling
+  // it (cropping the overflow); SCALED_ASPECT preserves the aspect ratio and
+  // letterboxes instead.
+  private cycleScale(): void {
+    this.scaleIndex = (this.scaleIndex + 1) % 3;
+    const modes: media.VideoScaleType[] = [
+      media.VideoScaleType.VIDEO_SCALE_TYPE_FIT,
+      media.VideoScaleType.VIDEO_SCALE_TYPE_FIT_CROP,
+      media.VideoScaleType.VIDEO_SCALE_TYPE_SCALED_ASPECT
+    ];
+    this.engine.setScale(modes[this.scaleIndex]);
+  }
+
+  // Lazily resolves and caches the page window for brightness and keep-screen-on.
+  private async getMainWindow(): Promise<window.Window | undefined> {
+    if (this.mainWindow !== undefined) {
+      return this.mainWindow;
+    }
+    const ctx = AppContext.ctx;
+    if (ctx === undefined) {
+      return undefined;
+    }
+    try {
+      this.mainWindow = await window.getLastWindow(ctx);
+    } catch (err) {
+      console.warn(`获取窗口失败: ${(err as Error).message}`);
+      return undefined;
+    }
+    return this.mainWindow;
+  }
+
+  // Adjusts window brightness by an incremental delta. The brightness reported
+  // by a window that follows the system is -1, so seed from a sane default then
+  // track the level locally.
+  private async adjustBrightness(delta: number): Promise<void> {
+    const win = await this.getMainWindow();
+    if (win === undefined) {
+      return;
+    }
+    if (!this.brightnessLoaded) {
+      const reported = win.getWindowProperties().brightness;
+      this.brightnessLevel = reported >= 0 ? reported : 0.5;
+      this.brightnessLoaded = true;
+    }
+    this.brightnessLevel = Math.max(0.05, Math.min(1, this.brightnessLevel + delta));
+    await win.setWindowBrightness(this.brightnessLevel);
+  }
+
+  private setKeepScreenOn(on: boolean): void {
+    if (this.disposed) {
+      return;
+    }
+    this.getMainWindow().then((win) => {
+      if (win === undefined) {
+        return;
+      }
+      win.setWindowKeepScreenOn(on).catch((err: Error) => {
+        console.warn(`设置常亮失败: ${err.message}`);
+      });
+    }).catch((err: Error) => {
+      console.warn(`设置常亮失败: ${err.message}`);
+    });
+  }
+
   build() {
     NavDestination() {
       Stack() {
@@ -221,38 +306,118 @@ export struct PlayerPage {
           .onLoad(() => {
             this.engine.attachSurface(this.xController.getXComponentSurfaceId());
           })
-          .onClick(() => this.showControls = !this.showControls)
-          .gesture(LongPressGesture().onAction(() => {
-            // Restart from the head and reset the stored resume point so the
-            // next open starts at 0 too. Write through immediately instead of
-            // waiting for the periodic save (position 0 would otherwise look
-            // "unchanged" and be skipped).
-            this.positionMs = 0;
-            this.lastSavedMs = 0;
-            if (this.progressKey !== '') {
-              AppContext.progressStore.put(this.progressKey, {
-                positionMs: 0,
-                durationMs: this.engine.duration(),
-                updatedAt: Date.now()
-              });
-              AppContext.progressStore.save();
-              this.lastDiskSaveAt = Date.now();
+          .onClick(() => {
+            if (!this.locked) {
+              this.showControls = !this.showControls;
             }
-            this.engine.seek(0).catch((err: Error) => {
-              console.warn(`跳转失败: ${err.message}`);
-            });
-          }))
+          })
+          .gesture(
+            GestureGroup(GestureMode.Parallel,
+              // Double-tap seeks -10s on the left half and +10s on the right.
+              TapGesture({ count: 2 })
+                .onAction((event: GestureEvent) => {
+                  if (this.locked || event.fingerList.length === 0) {
+                    return;
+                  }
+                  const x = event.fingerList[0].localX;
+                  if (x < this.windowWidth / 2) {
+                    this.jump(-10000);
+                  } else {
+                    this.jump(10000);
+                  }
+                }),
+              // Horizontal drag previews a seek (positionMs only) and commits on
+              // release; vertical drag adjusts window brightness on the left
+              // half or volume on the right half.
+              PanGesture()
+                .onActionStart((event: GestureEvent) => {
+                  if (this.locked) {
+                    return;
+                  }
+                  this.startOffsetX = event.offsetX;
+                  this.startOffsetY = event.offsetY;
+                  this.lastOffsetY = event.offsetY;
+                  this.seekBaseMs = this.positionMs;
+                  this.gestureMode = '';
+                })
+                .onActionUpdate((event: GestureEvent) => {
+                  if (this.locked) {
+                    return;
+                  }
+                  const dx = event.offsetX - this.startOffsetX;
+                  const dy = event.offsetY - this.startOffsetY;
+                  if (this.gestureMode === '') {
+                    this.gestureMode = Math.abs(dx) > Math.abs(dy) ? 'seek' : 'vertical';
+                    if (this.gestureMode === 'seek') {
+                      // Freeze the periodic poll so it cannot overwrite the preview.
+                      this.isDragging = true;
+                    }
+                  }
+                  if (this.gestureMode === 'seek') {
+                    this.positionMs = Math.max(0, Math.min(this.durationMs, this.seekBaseMs + dx * 200));
+                  } else if (event.fingerList.length > 0) {
+                    const dyStep = event.offsetY - this.lastOffsetY;
+                    this.lastOffsetY = event.offsetY;
+                    if (event.fingerList[0].localX < this.windowWidth / 2) {
+                      if (Math.abs(dyStep) >= 1) {
+                        this.adjustBrightness(-dyStep / 500).catch((err: Error) => {
+                          console.warn(`调节亮度失败: ${err.message}`);
+                        });
+                      }
+                    } else if (dyStep <= -8) {
+                      this.volume.increase();
+                    } else if (dyStep >= 8) {
+                      this.volume.decrease();
+                    }
+                  }
+                })
+                .onActionEnd(() => {
+                  const commit = !this.locked && this.gestureMode === 'seek';
+                  this.gestureMode = '';
+                  this.isDragging = false;
+                  if (commit) {
+                    this.engine.seek(this.positionMs).catch((err: Error) => {
+                      console.warn(`seek 失败: ${err.message}`);
+                    });
+                  }
+                })
+                .onActionCancel(() => {
+                  this.gestureMode = '';
+                  this.isDragging = false;
+                }),
+              // Long-press temporarily plays at 2x; releasing restores the
+              // speed chosen from the controls.
+              LongPressGesture()
+                .onAction(() => {
+                  if (this.locked) {
+                    return;
+                  }
+                  this.engine.setSpeed(2).catch((err: Error) => {
+                    console.warn(`设置倍速失败: ${err.message}`);
+                  });
+                })
+                .onActionEnd(() => {
+                  if (this.locked) {
+                    return;
+                  }
+                  this.engine.setSpeed(this.speed).catch((err: Error) => {
+                    console.warn(`恢复倍速失败: ${err.message}`);
+                  });
+                })
+            )
+          )
         if (this.error !== '') {
           Column({ space: 12 }) {
             Text(this.error).fontColor(Color.White)
             Button('返回').onClick(() => this.pathStack.pop())
           }
-        } else if (this.showControls) {
+        } else if (this.showControls || this.locked) {
           PlayerControls({
             title: this.params.path,
             positionMs: this.positionMs,
             durationMs: this.durationMs,
             playing: this.playing,
+            locked: this.locked,
             onBack: () => this.pathStack.pop(),
             onTogglePlay: () => {
               // `playing` is derived from AVPlayer stateChange events; just
@@ -273,7 +438,18 @@ export struct PlayerPage {
             onSeekStateChange: (dragging: boolean) => {
               this.isDragging = dragging;
             },
-            onJump: (deltaMs: number) => this.jump(deltaMs)
+            onJump: (deltaMs: number) => this.jump(deltaMs),
+            onSpeed: (speed: number) => {
+              // Toggle between normal speed and the requested rate.
+              this.speed = this.speed === 1 ? speed : 1;
+              this.engine.setSpeed(this.speed).catch((err: Error) => {
+                console.warn(`设置倍速失败: ${err.message}`);
+              });
+            },
+            onScale: () => this.cycleScale(),
+            onLock: () => {
+              this.locked = !this.locked;
+            }
           })
         }
       }.width('100%').height('100%').backgroundColor(Color.Black)

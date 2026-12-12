@@ -1,9 +1,9 @@
 # SMB 选型验证记录（M0）
 
-> 状态：**M0 读路径真机实测通过（gates 1–4 PASS，吞吐达标）；30 分钟稳定性（gate 5）
-> 待 soak 实测**。`SmbClientFactory.create()` 返回 `HybridSmbAdapter`（libsmb2 取元数据
-> + libsmbclient 随机读）。真机首测曾出现 read 超时，根因是 TaskPool worker 线程的
-> libsmbclient 模块实例未被设置 cache dir；已修复（见第 5 节）。
+> 状态：**M0 整体 PASS（gates 1–5 全部通过）**。吞吐 23–28 MiB/s；30 分钟 soak
+> 完成 2538 次 8 MiB 随机读、无错误。`SmbClientFactory.create()` 返回 `HybridSmbAdapter`
+> （libsmb2 取元数据 + libsmbclient 随机读）。真机首测曾出现 read 超时，根因是 TaskPool
+> worker 线程的 libsmbclient 模块实例未被设置 cache dir；已修复（见第 5 节）。
 
 日期：2026-12-12
 基线提交：6631902
@@ -227,7 +227,9 @@ hdc shell aa test -b com.nxplayer.app -m entry_test \
   -s user <USER> -s password <PASSWORD> -s soak 1800
 ```
 
-Soak 结果：**待执行**（需真机 30 分钟运行）。
+Soak 结果：**PASS（2026-12-12）**。iter=2538，elapsed=1800.3s，全程复用同一会话与句柄，
+无读错误；`aa test` 结果 `Tests run: 1, Pass: 1`，总耗时 1816389ms（含开场测量）。
+日志节选：`soak done iter=2538 elapsed=1800.3s`。
 
 ## 6. M0 判定（pass/fail gates）与许可
 
@@ -239,10 +241,9 @@ SPEC 3.3 的五项门槛（Random read 一项内含吞吐 ≥15 MB/s 要求）�
 | 2 | 列目录 | **PASS** | list 4 条 / 65ms |
 | 3 | mtime | **PASS** | libsmb2 list/stat 返回毫秒 mtime |
 | 4 | 随机读（含吞吐 ≥15 MB/s） | **PASS** | 8MB@0 23.74 MiB/s；8MB@50% 28.27 MiB/s |
-| 5 | 30 分钟稳定 | **PENDING（soak）** | 待 `-s soak 1800` 真机执行 |
+| 5 | 30 分钟稳定 | **PASS** | soak 1800.3s / 2538 次 8 MiB 读，无错误 |
 
-Gates 1–4 已 PASS，吞吐达标。仅 **gate 5（30 分钟稳定）待 soak**；若 soak 失败，应停止
-M1 之后的实施并向用户报告，等待是否改走自编 libsmb2 的决定。
+Gates 1–5 全部 PASS，M0 判定为通过。实施可继续；许可合规（GPLv3 组件）仍需在分发前确认。
 
 **许可说明**：
 - `@isaced/libsmb2-ohos`：LGPL-2.1-or-later（动态链接/独立 .so，注意 LGPL 合规：随附许可与可替换性）。
@@ -256,6 +257,5 @@ M1 之后的实施并向用户报告，等待是否改走自编 libsmb2 的决�
 规避了两个候选单独使用的致命缺陷（libsmb2 无随机读；libsmbclient 无 size/mtime 且
 文件 I/O 仅同步）。
 
-真机实测：gates 1–4 PASS（含吞吐 23–28 MiB/s ≥ 15 MB/s），worker cacheDir 修复后
-随机读稳定可用。**剩余 gate 5（30 分钟稳定）待 soak 实测**；soak 通过后 M0 即整体 PASS，
-在此之前 M1 之后的实施按规则暂缓。
+真机实测：gates 1–5 全部 PASS（吞吐 23–28 MiB/s ≥ 15 MB/s；30 分钟 soak 无错误）。
+worker cacheDir 修复后随机读稳定可用，M0 整体通过。分发前需完成 GPLv3 合规确认。

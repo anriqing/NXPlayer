@@ -1,0 +1,52 @@
+import { MediaItem } from '../model/Types';
+import { TimeFormat } from '../utils/TimeFormat';
+import { MediaSource } from '../service/media/MediaSource';
+
+// Grid tile for a single directory entry. thumbUri is left empty for now
+// (thumbnail loading arrives in a later task); source/isNew are accepted so
+// later tasks can extend behavior without changing call sites.
+@Component
+export struct VideoCard {
+  item: MediaItem = { sourceId: '', path: '', name: '', size: 0, isDir: false, playable: false };
+  thumbUri: string = '';
+  isNew: boolean = false;
+  source: MediaSource | undefined = undefined;
+  onOpen: () => void = () => {};
+
+  build() {
+    Column() {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.thumbUri !== '') {
+          Image(this.thumbUri).width('100%').height('100%').objectFit(ImageFit.Cover)
+        } else {
+          Column() {
+            Text(this.item.isDir ? '📁' : '🎬').fontSize(36)
+          }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor('#eeeeee')
+        }
+        if (!this.item.isDir && !this.item.playable) {
+          Text('不支持').fontSize(10).fontColor(Color.White).backgroundColor('#c33')
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(4)
+            .position({ x: 6, y: 6 })
+        }
+        if (this.isNew) {
+          Text('NEW').fontSize(10).fontColor(Color.White).backgroundColor('#2a7')
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(4)
+            .position({ x: '78%', y: 6 })
+        }
+        if (this.item.durationMs !== undefined && this.item.durationMs > 0) {
+          Text(TimeFormat.duration(this.item.durationMs)).fontSize(10).fontColor(Color.White)
+            .backgroundColor('#66000000').padding({ left: 4, right: 4 }).borderRadius(2)
+            .position({ x: 6, y: '75%' })
+        }
+      }
+      .width('100%').aspectRatio(16 / 9).borderRadius(8).clip(true)
+
+      Text(this.item.name).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%').margin({ top: 6 })
+      Text(this.item.isDir ? '文件夹' : `${(this.item.size / 1048576).toFixed(0)} MB`)
+        .fontSize(11).fontColor('#888').width('100%')
+    }
+    .width('100%')
+    .onClick(() => this.onOpen())
+  }
+}

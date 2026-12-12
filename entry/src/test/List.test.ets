@@ -5,6 +5,7 @@ import naturalCompareTest from './NaturalCompare.test';
 import rangeParserTest from './RangeParser.test';
 import readAheadCacheTest from './ReadAheadCache.test';
 import pathJoinTest from './PathJoin.test';
+import libraryStoreTest from './LibraryStore.test';
 
 export default function testsuite() {
   smokeTest();
@@ -14,4 +15,5 @@ export default function testsuite() {
   rangeParserTest();
   readAheadCacheTest();
   pathJoinTest();
+  libraryStoreTest();
 }

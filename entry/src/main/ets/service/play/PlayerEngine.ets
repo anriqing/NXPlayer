@@ -7,7 +7,7 @@ import { PlaybackTarget, TargetKind } from '../media/MediaSource';
 // transport controls the player page exposes. One instance per player page.
 export interface PlayerCallbacks {
   onState: (state: string) => void;
-  onError: (message: string) => void;
+  onError: (message: string, code: number) => void;
 }
 
 export class PlayerEngine {
@@ -22,9 +22,19 @@ export class PlayerEngine {
 
   attachSurface(surfaceId: string): void {
     this.surfaceId = surfaceId;
-    if (this.player !== undefined && this.player.state === 'initialized') {
-      this.player.surfaceId = surfaceId;
+    const player = this.player;
+    if (player === undefined) {
+      return;
+    }
+    // A recreated XComponent surface (e.g. after rotation) delivers a new id.
+    // Bind it whenever the player is past the url-assignment stage; only an
+    // 'initialized' player still needs prepare() kicked off.
+    const state = player.state;
+    if (state === 'initialized') {
+      player.surfaceId = surfaceId;
       this.requestPrepare();
+    } else if (state === 'prepared' || state === 'playing' || state === 'paused') {
+      player.surfaceId = surfaceId;
     }
   }
 
@@ -66,7 +76,7 @@ export class PlayerEngine {
       // in flight is rejected with 5400102 (operation not allowed).
     });
     player.on('error', (err: BusinessError) => {
-      callbacks.onError(`无法播放（错误码 ${err.code}）`);
+      callbacks.onError(`无法播放（错误码 ${err.code}）`, err.code);
     });
     player.url = target.kind === TargetKind.HTTP ? target.url : `fd://${target.fd}`;
   }

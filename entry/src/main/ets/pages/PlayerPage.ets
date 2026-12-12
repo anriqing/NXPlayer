@@ -154,28 +154,41 @@ export struct PlayerPage {
             this.playbackStarted = true;
             AppContext.thumb.setPlayerPlaying(true);
             this.scheduleControlsHide();
+          } else if (state === 'error') {
+            // AVPlayer entered its fatal error state: playback cannot continue,
+            // so surface the overlay even if the error callback has not filled
+            // in text yet.
+            this.playing = false;
+            AppContext.thumb.setPlayerPlaying(false);
+            this.clearControlsTimer();
+            if (this.error === '') {
+              this.error = this.playbackStarted ? '播放中断：网络或文件不可用' : '无法播放';
+            }
           } else if (state === 'paused' || state === 'completed' || state === 'released') {
             this.playing = false;
             AppContext.thumb.setPlayerPlaying(false);
             this.clearControlsTimer();
           }
         },
-        onError: (message: string) => {
-          if (this.playbackStarted) {
-            // A mid-playback error (typically 5400106: an unsupported audio
-            // track or codec) must not tear down a running video. Warn and go on.
-            this.getUIContext().getPromptAction().showToast({
-              message: '音轨/格式部分不受支持，播放可能不完整'
-            });
+        onError: (message: string, code: number) => {
+          if (code === 5400106) {
+            // Unsupported audio track / codec. If video is already running this
+            // must not tear it down; warn and keep the picture going.
+            if (this.playbackStarted) {
+              this.getUIContext().getPromptAction().showToast({
+                message: '音轨/格式部分不受支持，播放可能不完整'
+              });
+              return;
+            }
+            this.error = '该视频格式/编码不被系统播放器支持（5400106）';
             return;
           }
-          AppContext.thumb.setPlayerPlaying(false);
+          // Any other error interrupts playback: stop the UI and let the
+          // retry/back overlay appear (a mid-playback drop is typically network
+          // or the underlying file going away).
           this.playing = false;
-          if (message.includes('5400106')) {
-            this.error = '该视频格式/编码不被系统播放器支持（5400106）';
-          } else {
-            this.error = message;
-          }
+          AppContext.thumb.setPlayerPlaying(false);
+          this.error = this.playbackStarted ? '播放中断：网络或文件不可用' : message;
         }
       };
       await this.engine.prepare(target, callbacks);
@@ -490,9 +503,9 @@ export struct PlayerPage {
       }
       return;
     }
-    // No movement: tap. Two taps within 300ms and ~100vp are a double tap.
+    // No movement: tap. Two taps within 400ms and ~100vp are a double tap.
     const now = Date.now();
-    if (now - this.lastTapMs <= 300 &&
+    if (now - this.lastTapMs <= 400 &&
       Math.abs(point.x - this.lastTapX) <= 100 &&
       Math.abs(point.y - this.lastTapY) <= 100) {
       this.clearTapTimer();
@@ -522,7 +535,7 @@ export struct PlayerPage {
       } else {
         this.clearControlsTimer();
       }
-    }, 300);
+    }, 400);
   }
 
   private onTouchCancel(): void {

@@ -54,6 +54,14 @@ class DeepSource implements ScanSource {
   }
 }
 
+// Root listing fails outright: scanAll must report the scan as failed rather
+// than treat the tree as empty (which would look like "no files").
+class ThrowingSource implements ScanSource {
+  async list(path: string): Promise<MediaItem[]> {
+    throw new Error(`list failed: ${path}`);
+  }
+}
+
 export default function scannerTest() {
   describe('Scanner', () => {
     it('recursesAndFilters', 0, async () => {
@@ -80,6 +88,12 @@ export default function scannerTest() {
       expect(result.entries.length).assertEqual(Limits.MAX_SCAN_DEPTH);
       expect(result.entries.find((e) => e.name === 'f' + Limits.MAX_SCAN_DEPTH + '.mkv') !== undefined).assertTrue();
       expect(result.entries.find((e) => e.name === 'f' + (Limits.MAX_SCAN_DEPTH + 1) + '.mkv') === undefined).assertTrue();
+    });
+    it('reportsRootFailure', 0, async () => {
+      const token = new ScanToken();
+      const result = await scanAll(new ThrowingSource(), token, () => {});
+      expect(result.failed).assertTrue();
+      expect(result.entries.length).assertEqual(0);
     });
     it('reportsProgressIncrementally', 0, async () => {
       const token = new ScanToken();

@@ -2,10 +2,14 @@ import smokeTest from './FileType.smoke.test';
 import fileTypeTest from './FileType.test';
 import timeFormatTest from './TimeFormat.test';
 import naturalCompareTest from './NaturalCompare.test';
+import rangeParserTest from './RangeParser.test';
+import readAheadCacheTest from './ReadAheadCache.test';
 
 export default function testsuite() {
   smokeTest();
   fileTypeTest();
   timeFormatTest();
   naturalCompareTest();
+  rangeParserTest();
+  readAheadCacheTest();
 }

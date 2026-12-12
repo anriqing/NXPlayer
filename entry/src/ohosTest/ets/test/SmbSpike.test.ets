@@ -2,7 +2,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { setSmbCacheDir } from '@ohos/libsmbclient';
-import { HybridSmbAdapter } from '../../../main/ets/service/smb/HybridSmbAdapter';
+import { HybridSmbAdapter, setHybridSmbCacheDir } from '../../../main/ets/service/smb/HybridSmbAdapter';
 import { SmbClient, SmbCredential, SmbEntry } from '../../../main/ets/service/smb/SmbClient';
 import { Source } from '../../../main/ets/model/Types';
 
@@ -17,9 +17,12 @@ import { Source } from '../../../main/ets/model/Types';
 
 const TAG: string = 'SmbSpike';
 const DOMAIN: number = 0x0001;
-// Mirrors HybridSmbAdapter.MAX_READ_BYTES (8 MiB) and the 1 MiB head read.
+// Mirrors HybridSmbAdapter.MAX_READ_BYTES (8 MiB) and the head-read sizes.
+const PROBE_BYTES: number = 256 * 1024;
 const ONE_MIB: number = 1024 * 1024;
 const EIGHT_MIB: number = 8 * 1024 * 1024;
+// Wait before retrying a read that timed out (once).
+const RETRY_DELAY_MS: number = 2000;
 // BFS traversal stops descending once a directory reaches this depth (root = 0).
 const MAX_DEPTH: number = 3;
 // Video container extensions preferred when choosing a file to read.
@@ -103,15 +106,48 @@ async function findLargestFile(client: SmbClient, startRoot: string): Promise<Sm
   return largestPreferred !== undefined ? largestPreferred : largestAny;
 }
 
-async function measureRead(client: SmbClient, handle: number, offset: number,
+function isTimeout(e: Error): boolean {
+  const m = e.message.toLowerCase();
+  return m.includes('timed out') || m.includes('timeout');
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(() => {
+      resolve();
+    }, ms);
+  });
+}
+
+// One timed read attempt: logs a "start" line before the await so a hang is
+// visible in logs, then logs elapsed ms and bytes on success.
+async function measureOnce(client: SmbClient, handle: number, offset: number,
   length: number, label: string): Promise<void> {
+  log(`read ${label} start (off=${offset} len=${length})`);
   const started = Date.now();
   const data = await client.read(handle, offset, length);
   const elapsed = Date.now() - started;
   const mib = data.byteLength / ONE_MIB;
   const mibPerSec = elapsed > 0 ? mib * 1000 / elapsed : 0;
-  log(`read ${label} off=${offset} len=${length} bytes=${data.byteLength} in ${elapsed}ms (${mibPerSec.toFixed(2)} MiB/s)`);
+  log(`read ${label} bytes=${data.byteLength} in ${elapsed}ms (${mibPerSec.toFixed(2)} MiB/s)`);
   expect(data.byteLength > 0).assertTrue();
+}
+
+// Timed read with a single retry on timeout: waits RETRY_DELAY_MS, then reads
+// the same range again, logging a "retry" line. Non-timeout errors propagate.
+async function measureRead(client: SmbClient, handle: number, offset: number,
+  length: number, label: string): Promise<void> {
+  try {
+    await measureOnce(client, handle, offset, length, label);
+  } catch (e) {
+    const err = e as Error;
+    if (!isTimeout(err)) {
+      throw err;
+    }
+    log(`read ${label} timeout; retry after ${RETRY_DELAY_MS}ms`);
+    await delay(RETRY_DELAY_MS);
+    await measureOnce(client, handle, offset, length, `${label} retry`);
+  }
 }
 
 async function runSpike(): Promise<void> {
@@ -161,9 +197,11 @@ async function runSpike(): Promise<void> {
   const adapter = new HybridSmbAdapter(credential);
   let handle = -1;
   try {
-    // libsmbclient needs a cache directory before any connect.
+    // libsmbclient needs a cache directory before any connect. The test ability
+    // has no AppContext.init, so set both the main-thread and worker cache dirs.
     const context = abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
     setSmbCacheDir(context.cacheDir);
+    setHybridSmbCacheDir(context.cacheDir);
 
     const connectStart = Date.now();
     await adapter.connect(source);
@@ -189,23 +227,30 @@ async function runSpike(): Promise<void> {
     handle = await adapter.open(target.path);
     log(`open ok size=${size}B`);
 
+    // 256 KiB probe at offset 0: smallest real network read, most likely to
+    // surface a worker/session setup problem quickly.
+    const probeLen = Math.min(PROBE_BYTES, size);
+    if (probeLen > 0) {
+      await measureRead(adapter, handle, 0, probeLen, '256KB@0');
+    }
+
     // 1 MiB head read, clamped to file size.
     const headLen = Math.min(ONE_MIB, size);
     if (headLen > 0) {
-      await measureRead(adapter, handle, 0, headLen, '1MiB@0');
+      await measureRead(adapter, handle, 0, headLen, '1MB@0');
     }
 
     // Full 8 MiB head read, clamped to file size.
     const fullLen = Math.min(EIGHT_MIB, size);
     if (fullLen > 0) {
-      await measureRead(adapter, handle, 0, fullLen, '8MiB@0');
+      await measureRead(adapter, handle, 0, fullLen, '8MB@0');
     }
 
     // 8 MiB random read near the middle, clamped to the remaining bytes.
     const halfway = Math.floor(size / 2);
     const midLen = Math.min(EIGHT_MIB, size - halfway);
     if (midLen > 0) {
-      await measureRead(adapter, handle, halfway, midLen, '8MiB@50%');
+      await measureRead(adapter, handle, halfway, midLen, '8MB@50%');
     }
 
     if (size <= 0) {

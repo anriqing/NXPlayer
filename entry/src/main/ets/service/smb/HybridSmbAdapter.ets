@@ -3,7 +3,8 @@ import {
   SmbClient as NativeSmbClient,
   connect as smbConnect,
   disconnect as smbDisconnect,
-  runSmbExclusive
+  runSmbExclusive,
+  setSmbCacheDir
 } from '@ohos/libsmbclient';
 import { Source } from '../../model/Types';
 import { SmbClient, SmbCredential, SmbEntry } from './SmbClient';
@@ -13,6 +14,16 @@ import { Libsmb2Adapter } from './Libsmb2Adapter';
 // that is copied back across the TaskPool boundary and the worker memory used to
 // stage chunks. Larger logical ranges are read by issuing multiple read() calls.
 const MAX_READ_BYTES: number = 8 * 1024 * 1024;
+
+// Cache dir handed to every read TaskPool worker. Each worker thread has its own
+// module instance of libsmbclient with an empty cache dir; without this the
+// worker's smb.conf setup differs from the main thread and reads can time out.
+// Set via setHybridSmbCacheDir() from AppContext.init (and the spike test).
+let workerSmbCacheDir: string = '';
+
+export function setHybridSmbCacheDir(dir: string): void {
+  workerSmbCacheDir = dir;
+}
 
 interface OpenFileToken {
   path: string;
@@ -25,7 +36,12 @@ interface OpenFileToken {
 // thread; no native SmbFile handle ever crosses the thread boundary. Returns
 // exactly `length` bytes, or fewer if EOF is reached.
 @Concurrent
-function readRangeTask(uri: string, offset: number, length: number): ArrayBuffer {
+function readRangeTask(cacheDir: string, uri: string, offset: number, length: number): ArrayBuffer {
+  // Workers get a fresh libsmbclient module instance with no cache dir; apply the
+  // same directory the main thread uses before attaching the native context.
+  if (cacheDir !== '') {
+    setSmbCacheDir(cacheDir);
+  }
   const client = new NativeSmbClient();
   client.attachToNativeContext();
   const file = client.openFile(uri, 'r');
@@ -144,7 +160,8 @@ export class HybridSmbAdapter implements SmbClient {
     }
     const uri = this.full(token.path);
     return runSmbExclusive(
-      () => taskpool.execute(new taskpool.Task(readRangeTask, uri, offset, length)) as Promise<ArrayBuffer>);
+      () => taskpool.execute(
+        new taskpool.Task(readRangeTask, workerSmbCacheDir, uri, offset, length)) as Promise<ArrayBuffer>);
   }
 
   async close(handle: number): Promise<void> {

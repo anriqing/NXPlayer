@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { setSmbCacheDir } from '@ohos/libsmbclient';
+import { setHybridSmbCacheDir } from '../service/smb/HybridSmbAdapter';
 import { SourceStore } from '../service/library/SourceStore';
 import { CredentialStore } from '../service/library/CredentialStore';
 import { LocalHttpServer } from '../service/http/LocalHttpServer';
@@ -26,6 +27,9 @@ export class AppContext {
     // libsmbclient needs a writable cache directory before any connection.
     try {
       setSmbCacheDir(context.cacheDir);
+      // TaskPool read workers each have their own libsmbclient module instance,
+      // so hand them the same cache dir (see HybridSmbAdapter.readRangeTask).
+      setHybridSmbCacheDir(context.cacheDir);
     } catch (e) {
       // Non-fatal here: the SMB adapter reports a clearer error on connect.
     }

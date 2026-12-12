@@ -64,46 +64,54 @@ export struct SourceEditDialog {
   }
 
   build() {
-    Column({ space: 12 }) {
-      Text('添加来源').fontSize(20)
-      Row({ space: 12 }) {
-        Button('本地目录')
-          .type(this.mode === 'local' ? ButtonType.Capsule : ButtonType.Normal)
-          .onClick(() => this.mode = 'local')
-        Button('SMB')
-          .type(this.mode === 'smb' ? ButtonType.Capsule : ButtonType.Normal)
-          .onClick(() => this.mode = 'smb')
-      }
-      TextInput({ placeholder: '显示名称', text: this.label })
-        .onChange((v: string) => this.label = v)
-      if (this.mode === 'local') {
-        Button('选择文件夹').onClick(() => {
-          this.pickFolder();
-        })
-      } else {
-        TextInput({ placeholder: '主机或 IP', text: this.host })
-          .onChange((v: string) => this.host = v)
-        TextInput({ placeholder: '端口 445', text: this.port })
-          .onChange((v: string) => this.port = v)
-        TextInput({ placeholder: '共享名', text: this.share })
-          .onChange((v: string) => this.share = v)
-        TextInput({ placeholder: '根路径（可空）', text: this.rootPath })
-          .onChange((v: string) => this.rootPath = v)
-        TextInput({ placeholder: '账号（可空）', text: this.user })
-          .onChange((v: string) => this.user = v)
-        TextInput({ placeholder: '密码（可空）', text: this.password })
-          .type(InputType.Password)
-          .onChange((v: string) => this.password = v)
-        if (this.errorText !== '') {
-          Text(this.errorText).fontSize(12).fontColor('#c33')
+    Column() {
+      Scroll() {
+        Column({ space: 12 }) {
+          Text('添加来源').fontSize(20)
+          Row({ space: 12 }) {
+            Button('本地目录')
+              .type(this.mode === 'local' ? ButtonType.Capsule : ButtonType.Normal)
+              .onClick(() => this.mode = 'local')
+            Button('SMB')
+              .type(this.mode === 'smb' ? ButtonType.Capsule : ButtonType.Normal)
+              .onClick(() => this.mode = 'smb')
+          }
+          TextInput({ placeholder: '显示名称', text: this.label })
+            .onChange((v: string) => this.label = v)
+          if (this.mode === 'local') {
+            Button('选择文件夹').onClick(() => {
+              this.pickFolder();
+            })
+          } else {
+            TextInput({ placeholder: '主机或 IP', text: this.host })
+              .onChange((v: string) => this.host = v)
+            TextInput({ placeholder: '端口 445', text: this.port })
+              .onChange((v: string) => this.port = v)
+            TextInput({ placeholder: '共享名', text: this.share })
+              .onChange((v: string) => this.share = v)
+            TextInput({ placeholder: '根路径（可空）', text: this.rootPath })
+              .onChange((v: string) => this.rootPath = v)
+            TextInput({ placeholder: '账号（可空）', text: this.user })
+              .onChange((v: string) => this.user = v)
+            TextInput({ placeholder: '密码（可空）', text: this.password })
+              .type(InputType.Password)
+              .onChange((v: string) => this.password = v)
+            if (this.errorText !== '') {
+              Text(this.errorText).fontSize(12).fontColor('#c33')
+            }
+            Button('保存 SMB').onClick(() => {
+              this.submitSmb();
+            })
+          }
+          Button('取消').onClick(() => this.show = false)
         }
-        Button('保存 SMB').onClick(() => {
-          this.submitSmb();
-        })
+        .width('100%')
       }
-      Button('取消').onClick(() => this.show = false)
+      .constraintSize({ maxHeight: '80%' })
     }
     .padding(20)
     .width('90%')
+    .backgroundColor(Color.White)
+    .borderRadius(12)
   }
 }

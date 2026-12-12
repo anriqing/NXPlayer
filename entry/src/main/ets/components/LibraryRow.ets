@@ -1,6 +1,7 @@
 import { AppContext } from '../common/AppContext';
 import { mediaKey } from '../common/MediaKeys';
 import { AppTheme } from '../service/theme/AppTheme';
+import { Type, Control } from '../common/Typography';
 
 // Row used by history and favorites: thumbnail or cover on the left, metadata
 // and progress on the right.
@@ -39,41 +40,44 @@ export struct LibraryRow {
           Image(this.imageUri).width('100%').height('100%').objectFit(ImageFit.Contain)
         } else {
           Column() {
-            Text('🎬').fontSize(24)
+            Image($r('app.media.ic_play')).width(24).height(24)
+              .fillColor(AppTheme.colors(this.isDark).textSecondary).opacity(0.5)
           }.width('100%').height('100%').justifyContent(FlexAlign.Center)
         }
       }
-      .width(112).height(63)
+      .width(96).height(54)
       .backgroundColor('#111111')
-      .borderRadius(6)
+      .borderRadius(8)
       .clip(true)
 
       Column({ space: 4 }) {
-        Text(this.name).fontSize(15)
+        Text(this.name).fontSize(Type.Title)
           .fontColor(AppTheme.colors(this.isDark).textPrimary)
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-        Text(`${this.sourceLabel} · ${this.path}`).fontSize(11)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+        Text(`${this.sourceLabel} ${this.path}`).fontSize(Type.Meta)
           .fontColor(AppTheme.colors(this.isDark).textSecondary).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         if (this.progressRatio > 0) {
           Progress({ value: this.progressRatio * 100, total: 100, type: ProgressType.Linear })
-            .width('100%').height(3).color(AppTheme.colors(this.isDark).accent)
+            .width('100%').height(3).constraintSize({ maxWidth: 180 })
+            .color(AppTheme.colors(this.isDark).accent)
+            .backgroundColor(AppTheme.colors(this.isDark).divider)
         }
         if (this.progressLabel !== '') {
-          Text(this.progressLabel).fontSize(11)
+          Text(this.progressLabel).fontSize(Type.Meta)
             .fontColor(AppTheme.colors(this.isDark).textSecondary).width('100%')
         }
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      Button('移除')
-        .fontSize(11)
-        .height(28)
-        .backgroundColor(AppTheme.colors(this.isDark).surfaceAlt)
-        .fontColor(AppTheme.colors(this.isDark).danger)
+      Button('⋯')
+        .fontSize(18)
+        .fontColor(AppTheme.colors(this.isDark).textSecondary)
+        .width(Control.Row).height(Control.Row)
+        .backgroundColor('#00000000')
         .hitTestBehavior(HitTestMode.Block)
-        .onClick(() => this.onRemove())
+        .bindMenu([{ value: '删除', action: () => this.onRemove() }])
     }
     .width('100%')
     .padding(10)

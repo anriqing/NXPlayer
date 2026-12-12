@@ -5,6 +5,7 @@ import { SmbProbe } from '../service/smb/SmbProbe';
 import { fileShare, picker } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
+import { Type, Control } from '../common/Typography';
 
 // Per-source settings, pushed from the sources list (long press or the row's
 // settings action). Connection identity (host/share/root) is immutable because
@@ -166,21 +167,30 @@ export struct SettingsPage {
     NavDestination() {
       Column({ space: 14 }) {
         Row({ space: 8 }) {
-          Button('←').onClick(() => this.pathStack.pop())
-          Text('来源设置').fontSize(20).fontWeight(FontWeight.Bold)
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_back')).width(20).height(20)
+              .fillColor(this.colors().textPrimary)
+          }
+          .width(Control.Primary).height(Control.Primary)
+          .backgroundColor(this.colors().surfaceAlt)
+          .onClick(() => this.pathStack.pop())
+          Text('来源设置').fontSize(Type.Display).fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary).layoutWeight(1)
-          Button('全局设置').fontSize(12)
+          Button('全局设置').fontSize(Type.Body).height(Control.Chip)
+            .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.SETTINGS_GENERAL }))
         }.width('100%').padding(12)
 
         if (this.source === undefined) {
-          Text('来源不存在').fontSize(14).fontColor('#888')
+          Text('来源不存在').fontSize(Type.Body).fontColor(this.colors().textSecondary)
         } else {
           Row({ space: 10 }) {
             TextInput({ text: this.label, placeholder: '显示名称' })
               .layoutWeight(1)
               .onChange((value: string) => this.label = value)
-            Button('保存名称').onClick(() => this.save().catch((err: Error) => {
+            Button('保存名称').fontSize(Type.Body).height(Control.Chip)
+              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+              .onClick(() => this.save().catch((err: Error) => {
               console.warn(`保存失败: ${err.message}`);
             }))
           }.width('100%').padding({ left: 16, right: 16 })
@@ -188,7 +198,7 @@ export struct SettingsPage {
           if (this.source.type === 'smb' && this.source.smb !== undefined) {
             Column({ space: 4 }) {
               Text(`主机：${this.source.smb.host}:${this.source.smb.port}`)
-                .fontSize(12).fontColor('#888').width('100%')
+                .fontSize(Type.Meta).fontColor(this.colors().textSecondary).width('100%')
               Text(`共享：${this.source.smb.share}`).fontSize(12)
                 .fontColor(this.colors().textSecondary).width('100%')
               if (this.source.smb.rootPath !== '') {
@@ -197,7 +207,7 @@ export struct SettingsPage {
                   .width('100%')
               }
               Text('如需更换主机、端口或共享，请删除来源后重新添加')
-                .fontSize(11).fontColor(this.colors().textSecondary).width('100%')
+                .fontSize(Type.Meta).fontColor(this.colors().textSecondary).width('100%')
             }.padding({ left: 16, right: 16 })
 
             TextInput({ text: this.user, placeholder: '账号' })
@@ -212,13 +222,15 @@ export struct SettingsPage {
               .onChange((value: string) => this.domain = value)
             Row({ space: 12 }) {
               Button(this.testing ? '测试中…' : '测试连接')
-                .layoutWeight(1)
+                .layoutWeight(1).height(Control.Primary).fontSize(Type.Body)
+                .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
                 .enabled(!this.testing)
                 .onClick(() => this.testConnection().catch((err: Error) => {
                   console.warn(`测试连接失败: ${err.message}`);
                 }))
               Button(this.saving ? '保存中…' : '保存')
-                .layoutWeight(1)
+                .layoutWeight(1).height(Control.Primary).fontSize(Type.Body)
+                .backgroundColor(this.colors().accent).fontColor(this.colors().onAccent)
                 .enabled(!this.saving)
                 .onClick(() => this.save().catch((err: Error) => {
                   console.warn(`保存失败: ${err.message}`);
@@ -227,10 +239,12 @@ export struct SettingsPage {
           }
 
           if (this.source.type === 'local') {
-            Text(this.source.localRootUri ?? '').fontSize(12).fontColor('#888')
+            Text(this.source.localRootUri ?? '').fontSize(Type.Meta)
+              .fontColor(this.colors().textSecondary)
               .padding({ left: 16, right: 16 }).width('100%')
             Button('重新授权写入')
-              .width('90%')
+              .width('90%').height(Control.Primary).fontSize(Type.Body)
+              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
               .onClick(() => this.reauthorizeLocal().catch((err: Error) => {
                 console.warn(`重新授权失败: ${err.message}`);
               }))
@@ -238,13 +252,13 @@ export struct SettingsPage {
 
           Divider().color(this.colors().divider)
           Row({ space: 12 }) {
-            Text('启用此来源').fontSize(16).layoutWeight(1)
+            Text('启用此来源').fontSize(Type.Title).layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.sourceEnabled })
               .onChange((value: boolean) => this.toggleEnabled(value))
           }.width('100%').padding({ left: 16, right: 16 })
 
           Button('删除此来源')
-            .width('90%')
+            .width('90%').height(Control.Row).fontSize(Type.Title)
             .backgroundColor(this.isDark ? '#3A2320' : '#F7E7E3')
             .fontColor(this.colors().danger)
             .enabled(!this.deleting)

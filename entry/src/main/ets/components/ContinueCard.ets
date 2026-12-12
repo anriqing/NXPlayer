@@ -3,6 +3,7 @@ import { AppContext } from '../common/AppContext';
 import { mediaKey } from '../common/MediaKeys';
 import { ratioOf, remainingLabel } from '../utils/WatchProgress';
 import { AppTheme } from '../service/theme/AppTheme';
+import { Type } from '../common/Typography';
 
 // Horizontal "continue watching" tile: cover or cached thumbnail, progress bar
 // and remaining time. It never opens a media source; an uncached item keeps a
@@ -50,18 +51,25 @@ export struct ContinueCard {
           })
             .width('100%').height(3).color(AppTheme.colors(this.isDark).accent)
         }.width('100%').height('100%')
+        Column() {
+          Row() {
+            Blank()
+            Text(remainingLabel(this.entry.positionMs, this.entry.durationMs))
+              .fontSize(Type.Badge).fontColor('#F3ECDF')
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .backgroundColor('#B314171D').borderRadius(4)
+          }.width('100%')
+          Blank()
+        }.width('100%').height('100%').padding(6)
       }
       .width(220).height(124)
       .backgroundColor('#111111')
       .borderRadius(8)
       .clip(true)
 
-      Text(this.entry.name).fontSize(13)
+      Text(this.entry.name).fontSize(Type.Body)
         .fontColor(AppTheme.colors(this.isDark).textPrimary)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width(220)
-      Text(remainingLabel(this.entry.positionMs, this.entry.durationMs))
-        .fontSize(11).fontColor(AppTheme.colors(this.isDark).textSecondary)
-        .width(220).maxLines(1)
     }
     .width(220)
     .onClick(() => this.onOpen())

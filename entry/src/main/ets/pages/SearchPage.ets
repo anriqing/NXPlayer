@@ -8,6 +8,7 @@ import { SearchHistoryEntry } from '../service/library/SearchHistoryStore';
 import { SearchToken } from '../service/library/SearchTextIndex';
 import { PinyinService } from '../utils/PinyinService';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
+import { Type, Control } from '../common/Typography';
 
 // Cross-source search over the recent indexes. A source must have completed a
 // scan before its files can be found; the page says so instead of silently
@@ -219,7 +220,13 @@ export struct SearchPage {
       Stack() {
         Column() {
           Row({ space: 8 }) {
-            Button('←').onClick(() => this.pathStack.pop())
+            Button({ type: ButtonType.Circle }) {
+              Image($r('app.media.ic_back')).width(20).height(20)
+                .fillColor(this.colors().textPrimary)
+            }
+            .width(Control.Primary).height(Control.Primary)
+            .backgroundColor(this.colors().surfaceAlt)
+            .onClick(() => this.pathStack.pop())
             TextInput({ text: this.query, placeholder: '搜索文件名、拼音或路径' })
               .layoutWeight(1)
               .onChange((value: string) => {
@@ -228,17 +235,21 @@ export struct SearchPage {
               })
               .onSubmit(() => this.commitHistory())
             Button(`筛选${this.filterCount() > 0 ? ` ${this.filterCount()}` : ''}`)
-              .fontSize(12)
+              .fontSize(Type.Body).height(Control.Chip)
+              .backgroundColor(this.filterCount() > 0 ? this.colors().accent : this.colors().surfaceAlt)
+              .fontColor(this.filterCount() > 0 ? this.colors().onAccent : this.colors().textPrimary)
               .onClick(() => this.showFilters = true)
           }.width('100%').padding(12)
 
           if (this.hint !== '') {
             Row({ space: 8 }) {
-              Text(this.hint).fontSize(11).fontColor('#c80').layoutWeight(1)
+              Text(this.hint).fontSize(Type.Meta).fontColor(this.colors().textSecondary).layoutWeight(1)
               if (!this.scanning && !this.indexing && this.missingCount > 0) {
                 Button('立即扫描')
-                  .fontSize(11)
-                  .height(26)
+                  .fontSize(Type.Body)
+                  .height(Control.Chip)
+                  .backgroundColor(this.colors().surfaceAlt)
+                  .fontColor(this.colors().textPrimary)
                   .onClick(() => {
                     AppContext.scan.ensureScanned(true);
                   })
@@ -256,23 +267,28 @@ export struct SearchPage {
 
           if (this.filterCount() > 0) {
             Row({ space: 8 }) {
-              Text(`已启用 ${this.filterCount()} 个筛选条件`).fontSize(11)
+              Text(`已启用 ${this.filterCount()} 个筛选条件`).fontSize(Type.Meta)
                 .fontColor(this.colors().textSecondary).layoutWeight(1)
-              Button('清除').fontSize(11).height(24).onClick(() => this.clearFilters())
+              Button('清除').fontSize(Type.Body).height(Control.Chip)
+                .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+                .onClick(() => this.clearFilters())
             }.width('100%').padding({ left: 16, right: 16, bottom: 6 })
           }
 
           if (!this.hasCriteria()) {
             if (this.history.length > 0) {
               Row({ space: 8 }) {
-                Text('最近搜索').fontSize(13).fontColor(this.colors().textSecondary)
+                Text('最近搜索').fontSize(Type.Body).fontColor(this.colors().textSecondary)
                   .layoutWeight(1)
-                Button('清空').fontSize(11).height(24).onClick(() => this.clearHistory())
+                Button('清空').fontSize(Type.Body).height(Control.Chip)
+                  .backgroundColor(this.isDark ? '#24E5675C' : '#24B83A2E')
+                  .fontColor(this.colors().danger)
+                  .onClick(() => this.clearHistory())
               }.width('100%').padding({ left: 16, right: 16, top: 8 })
               Flex({ wrap: FlexWrap.Wrap }) {
                 ForEach(this.history, (entry: SearchHistoryEntry) => {
                   Row({ space: 2 }) {
-                    Button(entry.query).fontSize(12).height(28)
+                    Button(entry.query).fontSize(Type.Body).height(Control.Chip)
                       .backgroundColor(this.colors().surfaceAlt)
                       .fontColor(this.colors().textPrimary)
                       .onClick(() => {
@@ -280,7 +296,7 @@ export struct SearchPage {
                         this.commitHistory();
                         this.run();
                       })
-                    Button('×').fontSize(12).height(28).width(28)
+                    Button('×').fontSize(Type.Body).height(Control.Chip).width(Control.Chip)
                       .backgroundColor(this.colors().surfaceAlt)
                       .fontColor(this.colors().textSecondary)
                       .onClick(() => this.removeHistory(entry.query))

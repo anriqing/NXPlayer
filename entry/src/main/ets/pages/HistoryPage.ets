@@ -7,6 +7,7 @@ import { QueueItem } from '../service/play/PlaybackQueue';
 import { FileType } from '../utils/FileType';
 import { ratioOf, isFinished, remainingLabel } from '../utils/WatchProgress';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
+import { Type, Control } from '../common/Typography';
 
 // Cross-source playback history. Rows are read from HistoryStore and show the
 // cached thumbnail/cover plus resume progress without opening any media source.
@@ -104,23 +105,33 @@ export struct HistoryPage {
     const state = isFinished(entry.positionMs, entry.durationMs)
       ? '已看完' : remainingLabel(entry.positionMs, entry.durationMs);
     const when = this.formatUpdated(entry.updatedAt);
-    return when === '' ? state : `${state} · ${when}`;
+    return when === '' ? state : `${state}  ${when}`;
   }
 
   build() {
     NavDestination() {
       Column() {
         Row({ space: 8 }) {
-          Button('←').onClick(() => this.pathStack.pop())
-          Text('播放历史').fontSize(20).fontWeight(FontWeight.Bold)
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_back')).width(20).height(20)
+              .fillColor(this.colors().textPrimary)
+          }
+          .width(Control.Primary).height(Control.Primary)
+          .backgroundColor(this.colors().surfaceAlt)
+          .onClick(() => this.pathStack.pop())
+          Text('播放历史').fontSize(Type.Display).fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary).layoutWeight(1)
-          Button('清空').fontSize(12)
+          Button('清空').fontSize(Type.Body).height(Control.Chip)
+            .backgroundColor(this.isDark ? '#24E5675C' : '#24B83A2E')
+            .fontColor(this.colors().danger)
             .onClick(() => {
               this.clearAll().catch((err: Error) => {
                 console.warn(`清空历史失败: ${err.message}`);
               });
             })
-          Button('刷新').fontSize(12).onClick(() => this.reload())
+          Button('刷新').fontSize(Type.Body).height(Control.Chip)
+            .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+            .onClick(() => this.reload())
         }
         .width('100%')
         .padding(12)

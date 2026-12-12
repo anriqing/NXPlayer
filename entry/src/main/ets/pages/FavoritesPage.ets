@@ -8,6 +8,7 @@ import { FileType } from '../utils/FileType';
 import { ratioOf, isFinished, remainingLabel } from '../utils/WatchProgress';
 import { HistoryEntry } from '../model/Types';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
+import { Type, Control } from '../common/Typography';
 
 @Component
 export struct FavoritesPage {
@@ -119,16 +120,29 @@ export struct FavoritesPage {
     NavDestination() {
       Column() {
         Row({ space: 8 }) {
-          Button('←').onClick(() => this.pathStack.pop())
-          Text('收藏').fontSize(20).fontWeight(FontWeight.Bold)
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_back')).width(20).height(20)
+              .fillColor(this.colors().textPrimary)
+          }
+          .width(Control.Primary).height(Control.Primary)
+          .backgroundColor(this.colors().surfaceAlt)
+          .onClick(() => this.pathStack.pop())
+          Text('收藏').fontSize(Type.Display).fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary).layoutWeight(1)
-          Button('全部播放').fontSize(12).onClick(() => this.playAll())
+          Button('全部播放').fontSize(Type.Body).height(Control.Primary)
+            .backgroundColor(this.colors().accent).fontColor(this.colors().onAccent)
+            .onClick(() => this.playAll())
         }
         .width('100%')
         .padding(12)
 
         if (this.entries.length === 0) {
-          EmptyState({ title: '还没有收藏', hint: '在浏览页长按视频即可加入收藏' })
+          EmptyState({
+            title: '还没有收藏',
+            hint: '在浏览页长按视频即可加入收藏',
+            actionText: '去片库挑一部',
+            onAction: () => this.pathStack.pop()
+          })
         } else {
           List({ space: 8 }) {
             ForEach(this.entries, (entry: FavoriteEntry) => {

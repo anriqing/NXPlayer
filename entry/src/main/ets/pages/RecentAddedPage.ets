@@ -17,6 +17,7 @@ import { MediaInfoSheet } from '../components/MediaInfoSheet';
 import { QueueItem } from '../service/play/PlaybackQueue';
 import { Paths } from '../common/Constants';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
+import { Type, Control } from '../common/Typography';
 import { pasteboard } from '@kit.BasicServicesKit';
 
 // Cross-source "recently added" list. Entries are served from the per-source
@@ -450,7 +451,13 @@ export struct RecentAddedPage {
       Stack() {
         Column() {
         Row({ space: 8 }) {
-          Button('←').onClick(() => this.pathStack.pop())
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_back')).width(20).height(20)
+              .fillColor(this.colors().textPrimary)
+          }
+          .width(Control.Primary).height(Control.Primary)
+          .backgroundColor(this.colors().surfaceAlt)
+          .onClick(() => this.pathStack.pop())
           Select(this.filterOptions())
             .selected(this.filterSourceId === '' ? 0 : this.sources.findIndex((s) => s.id === this.filterSourceId) + 1)
             .value(this.filterSourceId === '' ? '全部来源' : (this.sources.find((s) => s.id === this.filterSourceId)?.label ?? ''))
@@ -459,16 +466,19 @@ export struct RecentAddedPage {
               this.reloadCache();
             })
           if (this.partial) {
-            Text('扫描未完成').fontSize(12).fontColor('#c80')
+            Text('扫描未完成').fontSize(Type.Meta).fontColor(this.colors().textSecondary)
           }
           if (this.scanFailed) {
-            Text('扫描失败，请重试').fontSize(12).fontColor('#c33')
+            Text('扫描失败，请重试').fontSize(Type.Meta).fontColor(this.colors().danger)
           }
           Blank()
           if (this.scanning) {
-            Text(`扫描中 ${this.scanLabel} ${this.scannedCount}`).fontSize(12).fontColor('#888')
+            Text(`扫描中 ${this.scanLabel} ${this.scannedCount}`).fontSize(Type.Meta)
+              .fontColor(this.colors().textSecondary)
           }
-          Button('刷新').onClick(() => this.refreshAll())
+          Button('刷新').fontSize(Type.Body).height(Control.Chip)
+            .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+            .onClick(() => this.refreshAll())
         }
         .width('100%')
         .padding(12)

@@ -21,6 +21,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { systemShare } from '@kit.ShareKit';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
+import { Type, Control } from '../common/Typography';
 
 @Component
 export struct BrowsePage {
@@ -635,22 +636,28 @@ export struct BrowsePage {
       Stack() {
         Column() {
         Row({ space: 8 }) {
-          Button('←').onClick(() => this.pathStack.pop())
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_back')).width(20).height(20)
+              .fillColor(this.colors().textPrimary)
+          }
+          .width(Control.Primary).height(Control.Primary)
+          .backgroundColor(this.colors().surfaceAlt)
+          .onClick(() => this.pathStack.pop())
           if (this.selecting) {
             Text(`已选 ${this.selected.length} 项`)
-              .fontSize(16).layoutWeight(1).maxLines(1)
-            Button('全选').fontSize(12)
+              .fontSize(Type.Title).layoutWeight(1).maxLines(1)
+            Button('全选').fontSize(Type.Body).height(Control.Chip)
               .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
               .onClick(() => this.selectAll())
-            Button('取消').fontSize(12)
+            Button('取消').fontSize(Type.Body).height(Control.Chip)
               .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
               .onClick(() => this.exitSelecting())
           } else {
             Text(this.params.path === '' ? '根目录' : this.params.path)
-              .fontSize(16).fontColor(this.colors().textPrimary).layoutWeight(1).maxLines(1)
+              .fontSize(Type.Title).fontColor(this.colors().textPrimary).layoutWeight(1).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             Button(`排序：${this.sortLabel()}`)
-              .fontSize(12)
+              .fontSize(Type.Body).height(Control.Chip)
               .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
               .bindMenu([
                 {
@@ -682,7 +689,7 @@ export struct BrowsePage {
                 }
               ])
             Button(this.onlyPlayable ? '仅可播 ✓' : '仅可播')
-              .fontSize(12)
+              .fontSize(Type.Body).height(Control.Chip)
               .backgroundColor(this.colors().surfaceAlt)
               .fontColor(this.onlyPlayable ? this.colors().accent : this.colors().textPrimary)
               .onClick(() => {
@@ -692,16 +699,17 @@ export struct BrowsePage {
                 this.rebuildDisplay();
               })
             Button(this.grid ? '列表' : '网格')
+              .fontSize(Type.Body).height(Control.Chip)
               .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
               .onClick(() => {
                 this.grid = !this.grid;
                 AppContext.settings.setBrowseGridView(this.grid);
                 AppContext.settings.save();
               })
-            Button('搜索').fontSize(12)
+            Button('搜索').fontSize(Type.Body).height(Control.Chip)
               .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
               .onClick(() => this.searchOpen = !this.searchOpen)
-            Button('多选').fontSize(12)
+            Button('多选').fontSize(Type.Body).height(Control.Chip)
               .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
               .onClick(() => this.selecting = true)
           }
@@ -781,24 +789,26 @@ export struct BrowsePage {
                         .backgroundColor(this.isSelected(item) ? this.colors().accent : this.colors().divider)
                         .borderRadius(11)
                     }
-                    Text(item.isDir ? '📁' : '🎬').fontSize(22)
+                    Image(item.isDir ? $r('app.media.ic_folder') : $r('app.media.ic_play'))
+                      .width(22).height(22)
+                      .fillColor(this.colors().textSecondary).opacity(0.7)
                     Column({ space: 2 }) {
                       Row({ space: 6 }) {
-                        Text(item.name).fontSize(15).fontColor(this.colors().textPrimary)
+                        Text(item.name).fontSize(Type.Title).fontColor(this.colors().textPrimary)
                           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                           .layoutWeight(1)
                         if (this.isNewPath(item)) {
-                          Text('NEW').fontSize(9).fontColor('#1E222B').backgroundColor('#E08A2E')
+                          Text('NEW').fontSize(Type.Badge).fontColor('#1E222B').backgroundColor('#E08A2E')
                             .padding({ left: 4, right: 4, top: 1, bottom: 1 }).borderRadius(3)
                         }
                       }.width('100%')
                       Text(item.isDir ? '文件夹'
                         : `${(item.size / 1048576).toFixed(0)} MB${this.progressLabelOf(item) === ''
                           ? '' : ` · ${this.progressLabelOf(item)}`}`)
-                        .fontSize(11).fontColor(this.colors().textSecondary)
+                        .fontSize(Type.Meta).fontColor(this.colors().textSecondary)
                     }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                     if (!item.isDir && !item.playable) {
-                      Text('不支持').fontSize(10).fontColor(Color.White).backgroundColor('#c33')
+                      Text('不支持').fontSize(Type.Badge).fontColor(Color.White).backgroundColor('#c33')
                         .padding({ left: 4, right: 4 }).borderRadius(3)
                     }
                   }.padding(10)

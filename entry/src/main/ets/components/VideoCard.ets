@@ -4,6 +4,7 @@ import { MediaSource } from '../service/media/MediaSource';
 import { MediaProbe } from '../service/media/FrameExtractor';
 import { AppContext } from '../common/AppContext';
 import { AppTheme } from '../service/theme/AppTheme';
+import { Type } from '../common/Typography';
 
 // Grid tile for a single directory entry. aboutToAppear kicks off a background
 // thumbnail request; the cache serves repeat visits immediately, otherwise the
@@ -98,12 +99,14 @@ export struct VideoCard {
           Image(this.localThumb).width('100%').height('100%').objectFit(ImageFit.Contain)
         } else {
           Column() {
-            Text(this.item.isDir ? '📁' : '🎬').fontSize(36)
+            Image(this.item.isDir ? $r('app.media.ic_folder') : $r('app.media.ic_play'))
+              .width(28).height(28)
+              .fillColor(AppTheme.colors(this.isDark).textSecondary).opacity(0.45)
           }.width('100%').height('100%').justifyContent(FlexAlign.Center)
           .backgroundColor(AppTheme.colors(this.isDark).surfaceAlt)
         }
         if (!this.item.isDir && !this.item.playable) {
-          Text('不支持').fontSize(10).fontColor(Color.White).backgroundColor('#c33')
+          Text('不支持').fontSize(Type.Badge).fontColor(Color.White).backgroundColor('#c33')
             .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(4)
             .position({ x: this.selectable ? 34 : 6, y: 6 })
         }
@@ -115,12 +118,12 @@ export struct VideoCard {
             .borderRadius(12).position({ x: 6, y: 6 })
         }
         if (this.isNew) {
-          Text('NEW').fontSize(10).fontColor('#1E222B').backgroundColor('#E08A2E')
+          Text('NEW').fontSize(Type.Badge).fontColor('#1E222B').backgroundColor('#E08A2E')
             .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(4)
             .position({ x: '78%', y: 6 })
         }
         if (this.durationMs() > 0) {
-          Text(TimeFormat.duration(this.durationMs())).fontSize(10).fontColor(Color.White)
+          Text(TimeFormat.duration(this.durationMs())).fontSize(Type.Badge).fontColor(Color.White)
             .backgroundColor('#66000000').padding({ left: 4, right: 4 }).borderRadius(2)
             .position({ x: 6, y: '75%' })
         }
@@ -134,11 +137,13 @@ export struct VideoCard {
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%').margin({ top: 6 })
       Text(this.subtitle())
-        .fontSize(11).fontColor(AppTheme.colors(this.isDark).textSecondary).width('100%').maxLines(1)
+        .fontSize(Type.Meta).fontColor(AppTheme.colors(this.isDark).textSecondary).width('100%').maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.progressRatio > 0) {
         Progress({ value: this.progressRatio * 100, total: 100, type: ProgressType.Linear })
-          .width('100%').height(3).color(AppTheme.colors(this.isDark).accent).backgroundColor('#33FFFFFF')
+          .width('100%').height(3).constraintSize({ maxWidth: 180 })
+          .color(AppTheme.colors(this.isDark).accent)
+          .backgroundColor(AppTheme.colors(this.isDark).divider)
         Text(this.progressLabel).fontSize(10)
           .fontColor(AppTheme.colors(this.isDark).textSecondary).width('100%').maxLines(1)
       }

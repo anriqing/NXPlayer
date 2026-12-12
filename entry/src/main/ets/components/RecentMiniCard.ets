@@ -3,6 +3,7 @@ import { AppContext } from '../common/AppContext';
 import { mediaKey } from '../common/MediaKeys';
 import { TimeFormat } from '../utils/TimeFormat';
 import { AppTheme } from '../service/theme/AppTheme';
+import { Type } from '../common/Typography';
 
 // Compact recently-added tile for the home page. Uses only cached covers and
 // thumbnails so the home page never blocks on a network source.
@@ -36,15 +37,16 @@ export struct RecentMiniCard {
           Image(this.imageUri).width('100%').height('100%').objectFit(ImageFit.Contain)
         } else {
           Column() {
-            Text('🎬').fontSize(26)
+            Image($r('app.media.ic_play')).width(24).height(24)
+              .fillColor(AppTheme.colors(this.isDark).textSecondary).opacity(0.5)
           }.width('100%').height('100%').justifyContent(FlexAlign.Center)
         }
         if (this.isNew) {
-          Text('NEW').fontSize(9).fontColor('#1E222B').backgroundColor('#E08A2E')
+          Text('NEW').fontSize(Type.Badge).fontColor('#1E222B').backgroundColor('#E08A2E')
             .padding({ left: 4, right: 4 }).borderRadius(3).margin(4)
         }
         if (this.entry.durationMs !== undefined && this.entry.durationMs > 0) {
-          Text(TimeFormat.duration(this.entry.durationMs)).fontSize(9).fontColor(Color.White)
+          Text(TimeFormat.duration(this.entry.durationMs)).fontSize(Type.Badge).fontColor(Color.White)
             .backgroundColor('#66000000').padding({ left: 4, right: 4 }).borderRadius(2)
             .position({ x: 4, y: '72%' })
         }

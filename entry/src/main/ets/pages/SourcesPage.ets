@@ -12,6 +12,7 @@ import { FileType } from '../utils/FileType';
 import { isContinueWatching } from '../utils/WatchProgress';
 import { isEntryNew } from '../service/library/RecentAddedIndex';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
+import { Type, Control } from '../common/Typography';
 
 // Some SDK versions expose stopPropagation() on ClickEvent; the installed
 // SDK's type definition does not, so declare it as an optional extension and
@@ -252,27 +253,29 @@ export struct SourcesPage {
     Stack({ alignContent: Alignment.Center }) {
       Column() {
         Row({ space: 8 }) {
-          Text('媒体库').fontSize(24).fontWeight(FontWeight.Bold)
+          Text('媒体库').fontSize(Type.Display).fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary).layoutWeight(1)
-          Button('+ 添加').onClick(() => this.showEdit = true)
+          Button('添加来源').fontSize(Type.Body).height(Control.Primary)
+            .backgroundColor(this.colors().accent).fontColor(this.colors().onAccent)
+            .onClick(() => this.showEdit = true)
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 12, bottom: 4 })
 
         Row({ space: 8 }) {
-          Button('搜索').fontSize(12).height(28)
+          Button('搜索').fontSize(Type.Body).height(Control.Chip)
             .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.SEARCH }))
-          Button('收藏').fontSize(12).height(28)
+          Button('收藏').fontSize(Type.Body).height(Control.Chip)
             .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.FAVORITES }))
-          Button('历史').fontSize(12).height(28)
+          Button('历史').fontSize(Type.Body).height(Control.Chip)
             .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.HISTORY }))
-          Button('最近添加').fontSize(12).height(28)
+          Button('最近添加').fontSize(Type.Body).height(Control.Chip)
             .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.RECENT }))
-          Button('设置').fontSize(12).height(28)
+          Button('设置').fontSize(Type.Body).height(Control.Chip)
             .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
             .onClick(() => this.pathStack.pushPath({ name: Routes.SETTINGS_GENERAL }))
         }
@@ -283,7 +286,7 @@ export struct SourcesPage {
           Text(this.scanRunning
             ? `扫描中：${this.scanLabel}（${this.scanCount}）`
             : this.scanFailed ? '部分来源扫描失败' : '扫描未完成')
-            .fontSize(11)
+            .fontSize(Type.Meta)
             .fontColor(this.scanFailed ? this.colors().danger : this.colors().textSecondary)
             .width('100%')
             .padding({ left: 16, right: 16, bottom: 6 })
@@ -293,8 +296,8 @@ export struct SourcesPage {
           Row({ space: 8 }) {
             Text('继续观看').fontSize(16).fontWeight(FontWeight.Bold)
               .fontColor(this.colors().textPrimary).layoutWeight(1)
-            Button('全部').fontSize(11).height(24)
-              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().accent)
+            Button('全部').fontSize(Type.Meta).height(Control.Chip)
+              .backgroundColor('#00000000').fontColor(this.colors().accent)
               .onClick(() => this.pathStack.pushPath({ name: Routes.HISTORY }))
           }.width('100%').padding({ left: 16, right: 16 })
 
@@ -319,8 +322,8 @@ export struct SourcesPage {
           Row({ space: 8 }) {
             Text('最近添加').fontSize(16).fontWeight(FontWeight.Bold)
               .fontColor(this.colors().textPrimary).layoutWeight(1)
-            Button('查看全部').fontSize(11).height(24)
-              .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().accent)
+            Button('查看全部').fontSize(Type.Meta).height(Control.Chip)
+              .backgroundColor('#00000000').fontColor(this.colors().accent)
               .onClick(() => this.pathStack.pushPath({ name: Routes.RECENT }))
           }.width('100%').padding({ left: 16, right: 16, top: 4 })
 
@@ -353,13 +356,15 @@ export struct SourcesPage {
             ForEach(this.sources, (source: Source) => {
               ListItem() {
                 Row({ space: 12 }) {
-                  Text(source.type === 'local' ? '📁' : '🖧').fontSize(24)
+                  Image(source.type === 'local' ? $r('app.media.ic_folder') : $r('app.media.ic_server'))
+                    .width(22).height(22)
+                    .fillColor(this.colors().textSecondary).opacity(0.7)
                   Column({ space: 2 }) {
-                    Text(source.label).fontSize(16)
+                    Text(source.label).fontSize(Type.Title)
                       .fontColor(this.colors().textPrimary)
                     Text(source.type === 'local' ? '本地目录'
-                      : `SMB · ${source.smb?.host ?? ''}`)
-                      .fontSize(12).fontColor(this.colors().textSecondary)
+                      : `SMB ${source.smb?.host ?? ''}`)
+                      .fontSize(Type.Meta).fontColor(this.colors().textSecondary)
                   }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
@@ -369,21 +374,25 @@ export struct SourcesPage {
                   if (this.sourceErrors.includes(source.id)) {
                     Text('连接失败').fontSize(12).fontColor(this.colors().danger)
                   }
-                  Button('删除')
-                    .fontSize(12)
-                    .height(28)
-                    .backgroundColor(this.colors().surfaceAlt)
-                    .fontColor(this.colors().danger)
+                  Button('⋯')
+                    .fontSize(18)
+                    .width(Control.Row).height(Control.Row)
+                    .backgroundColor('#00000000')
+                    .fontColor(this.colors().textSecondary)
                     .hitTestBehavior(HitTestMode.Block)
+                    .bindMenu([{
+                      value: '删除来源',
+                      action: () => {
+                        this.confirmDelete(source.id, source.label).catch((err: Error) => {
+                          console.warn(`删除来源失败: ${err.message}`);
+                        });
+                      }
+                    }])
                     .onClick((event: ClickEvent) => {
                       const ev = event as ClickEventWithPropagation;
                       if (ev.stopPropagation !== undefined) {
                         ev.stopPropagation();
                       }
-                      this.confirmDelete(source.id, source.label).catch((err: Error) => {
-                        console.warn(`删除来源失败: ${err.message}`);
-                        this.getUIContext().getPromptAction().showToast({ message: '删除失败，请重试' });
-                      });
                     })
                 }
                 .width('100%')

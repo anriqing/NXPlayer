@@ -1,6 +1,7 @@
 import { AppContext } from '../common/AppContext';
 import { AppSettings, PlayerOrientation, ThemeMode } from '../service/library/AppSettings';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
+import { Type, Control } from '../common/Typography';
 import { ThemeService } from '../service/theme/ThemeService';
 
 const DOUBLE_TAP_LABELS: string[] = ['5 秒', '10 秒', '20 秒', '30 秒'];
@@ -102,7 +103,7 @@ export struct GlobalSettingsPage {
 
   @Builder
   private sectionTitle(text: string) {
-    Text(text).fontSize(13).fontColor(this.colors().textSecondary)
+    Text(text).fontSize(Type.Meta).fontColor(this.colors().textSecondary)
       .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 4 })
   }
 
@@ -118,8 +119,14 @@ export struct GlobalSettingsPage {
     NavDestination() {
       Column() {
         Row({ space: 8 }) {
-          Button('←').onClick(() => this.pathStack.pop())
-          Text('设置').fontSize(20).fontWeight(FontWeight.Bold)
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_back')).width(20).height(20)
+              .fillColor(this.colors().textPrimary)
+          }
+          .width(Control.Primary).height(Control.Primary)
+          .backgroundColor(this.colors().surfaceAlt)
+          .onClick(() => this.pathStack.pop())
+          Text('设置').fontSize(Type.Display).fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary).layoutWeight(1)
         }.width('100%').padding(12)
 
@@ -234,7 +241,9 @@ export struct GlobalSettingsPage {
                 .layoutWeight(1)
               Text(`${(this.cacheSize / 1048576).toFixed(1)} MB`)
                 .fontSize(13).fontColor(this.colors().textSecondary)
-              Button('清理').onClick(() => this.clearCache())
+              Button('清理').fontSize(Type.Body).height(Control.Chip)
+                .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+                .onClick(() => this.clearCache())
             }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 6 })
 
             Row({ space: 8 }) {
@@ -244,7 +253,9 @@ export struct GlobalSettingsPage {
                 .type(InputType.Number)
                 .width(80)
                 .onChange((value: string) => this.coverSecondsText = value)
-              Button('保存').onClick(() => this.saveCoverSeconds())
+              Button('保存').fontSize(Type.Body).height(Control.Chip)
+                .backgroundColor(this.colors().accent).fontColor(this.colors().onAccent)
+                .onClick(() => this.saveCoverSeconds())
             }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 10 })
 
             Divider().color(this.colors().divider)

@@ -37,7 +37,7 @@ export default function searchMatchTest() {
       const entries: RecentEntry[] = [
         entry('v0.mkv', false, false),
         entry('v1.mkv', false, false),
-        entry('v2.avi', false, false),
+        entry('v2.iso', false, false),
         entry('v3.mkv', false, false)
       ];
       expect(matchEntries(entries, 'v', { onlyPlayable: true, limit: 10 }).length).assertEqual(3);

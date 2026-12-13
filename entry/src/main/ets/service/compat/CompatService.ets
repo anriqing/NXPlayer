@@ -3,6 +3,7 @@ import { MediaItem } from '../../model/Types';
 import { MediaSource } from '../media/MediaSource';
 import { ContainerProbe } from './ContainerProbe';
 import { AtomicJsonFile } from '../../utils/AtomicJsonFile';
+import { FileType } from '../../utils/FileType';
 import { Limits } from '../../common/Constants';
 
 export interface DecoderPlugin {
@@ -15,12 +16,14 @@ interface CompatFile {
   records: CompatRecord[];
 }
 
-const VIDEO_BLOCKED: string[] = ['rv40', 'rv30', 'rv20', 'wmv1', 'wmv2', 'wmv3', 'vc1', 'flv1'];
-const AUDIO_WARN: string[] = ['ac3', 'eac3', 'dts', 'truehd'];
+const VIDEO_WARN: string[] = ['wmv1', 'wmv2', 'vc1', 'wvc1', 'msmpeg4v3', 'msmpeg4v2',
+  'flv1', 'vp6', 'vp6a', 'rv10', 'rv20', 'theora'];
+const AUDIO_WARN: string[] = ['eac3', 'sipr'];
 const HEAD_BYTES: number = 512 * 1024;
 const TAIL_BYTES: number = 2 * 1024 * 1024;
 
 export class CompatService {
+  static readonly VERSION: number = 2;
   private path: string = '';
   private records: Map<string, CompatRecord> = new Map();
   private plugins: DecoderPlugin[] = [];
@@ -38,26 +41,31 @@ export class CompatService {
     return `${sourceId}${String.fromCharCode(0)}${path}`;
   }
 
+  static shouldProbe(name: string): boolean {
+    const ext = FileType.ext(name);
+    return ['avi', 'wmv', 'asf', 'flv', 'rm', 'rmvb', 'mpg', 'mpeg', 'vob',
+      '3gp', '3g2'].includes(ext);
+  }
+
   static isFresh(record: CompatRecord, size: number, mtime: number): boolean {
-    return record.size === size && record.mtime === mtime;
+    return record.version === CompatService.VERSION &&
+      record.size === size && record.mtime === mtime;
   }
 
   static evaluate(probe: ProbeResult, name: string, pluginAvailable: boolean): CompatDecision {
-    const container = probe.container;
-    if (container === 'avi' || container === 'rmvb' || container === 'wmv' ||
-      container === 'flv' || container === 'webm') {
+    if (probe.container === 'unknown') {
       return {
-        verdict: 'blocked',
-        reason: `该文件为 ${container.toUpperCase()} 容器，需要软解插件（当前未安装）`,
+        verdict: 'unknown',
+        reason: '无法识别容器，将尝试用系统播放器打开',
         probe: probe,
         pluginAvailable: pluginAvailable
       };
     }
     for (const codec of probe.videoCodecs) {
-      if (VIDEO_BLOCKED.includes(codec)) {
+      if (VIDEO_WARN.includes(codec)) {
         return {
-          verdict: 'blocked',
-          reason: `视频编码 ${codec.toUpperCase()} 不受系统播放器支持`,
+          verdict: 'warning',
+          reason: `视频编码 ${codec.toUpperCase()} 在当前设备可能无法解码，仍可尝试播放`,
           probe: probe,
           pluginAvailable: pluginAvailable
         };
@@ -67,23 +75,15 @@ export class CompatService {
       if (AUDIO_WARN.includes(codec)) {
         return {
           verdict: 'warning',
-          reason: `音轨 ${codec.toUpperCase()} 可能无声，仍可尝试播放`,
+          reason: `音轨 ${codec.toUpperCase()} 可能被系统忽略（无声），仍可尝试播放`,
           probe: probe,
           pluginAvailable: pluginAvailable
         };
       }
     }
-    if (container === 'mp4' || container === 'mov' || container === 'mkv' || container === 'ts') {
-      return {
-        verdict: 'playable',
-        reason: '系统播放器可尝试播放',
-        probe: probe,
-        pluginAvailable: pluginAvailable
-      };
-    }
     return {
-      verdict: 'unknown',
-      reason: '无法识别容器，将按文件格式白名单尝试',
+      verdict: 'playable',
+      reason: '系统播放器可尝试播放',
       probe: probe,
       pluginAvailable: pluginAvailable
     };
@@ -162,7 +162,8 @@ export class CompatService {
       container: probe === undefined ? 'unknown' : probe.container,
       videoCodecs: probe === undefined ? '' : probe.videoCodecs.join(','),
       audioCodecs: probe === undefined ? '' : probe.audioCodecs.join(','),
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
+      version: CompatService.VERSION
     };
     this.records.set(key, record);
     this.save();

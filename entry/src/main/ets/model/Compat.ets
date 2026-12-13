@@ -26,4 +26,5 @@ export interface CompatRecord {
   videoCodecs: string;
   audioCodecs: string;
   updatedAt: number;
+  version?: number;
 }

@@ -6,6 +6,8 @@ import { PlayerEngine, PlayerCallbacks } from '../service/play/PlayerEngine';
 import { PlayerWindowService } from '../service/play/PlayerWindowService';
 import { VolumeController } from '../service/play/VolumeController';
 import { MediaSource, PlaybackTarget } from '../service/media/MediaSource';
+import { CompatService } from '../service/compat/CompatService';
+import { FileType } from '../utils/FileType';
 import { MediaSourceFactory } from '../service/media/MediaSourceFactory';
 import { SmbClientFactory } from '../service/smb/SmbClientFactory';
 import { SmbCredential } from '../service/smb/SmbClient';
@@ -189,6 +191,12 @@ export struct PlayerPage {
       if (this.disposed) {
         return;
       }
+      const ext = FileType.ext(this.params.path);
+      if (mediaSource.sourceKind() === 'smb' && (ext === 'rm' || ext === 'rmvb')) {
+        this.getUIContext().getPromptAction().showToast({
+          message: 'SMB 上的 RM/RMVB 可能无法正常播放，建议先复制到本地'
+        });
+      }
       // Identify the file by size too, so a replaced file never resumes at a
       // stale offset. stat() is cheap (one metadata round trip), but resume is
       // best-effort: if it fails, play without a resume point rather than
@@ -207,6 +215,23 @@ export struct PlayerPage {
       } catch (statErr) {
         this.progressKey = '';
         console.warn(`读取文件信息失败: ${(statErr as Error).message}`);
+      }
+      const preflightItem: MediaItem = {
+        sourceId: this.params.sourceId,
+        path: this.params.path,
+        name: this.basename(this.params.path),
+        size: this.fileSize,
+        isDir: false,
+        playable: true
+      };
+      if (CompatService.shouldProbe(preflightItem.name)) {
+        AppContext.compat.check(mediaSource, preflightItem).then((decision) => {
+          if (!this.disposed && decision.verdict === 'warning') {
+            this.getUIContext().getPromptAction().showToast({ message: decision.reason });
+          }
+        }).catch((err: Error) => {
+          console.warn(`兼容性检查失败: ${err.message}`);
+        });
       }
       const target = await mediaSource.openForPlayback(this.params.path);
       if (this.disposed) {

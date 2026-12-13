@@ -19,6 +19,9 @@ export struct PlayerOsd {
     if (this.mode === 'speed') {
       return '×2';
     }
+    if (this.mode === 'play') {
+      return '⏯';
+    }
     if (this.mode === 'orientation') {
       return '⟳';
     }

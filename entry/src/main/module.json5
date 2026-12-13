@@ -17,6 +17,9 @@
       },
       {
         "name": "ohos.permission.FILE_ACCESS_PERSIST"
+      },
+      {
+        "name": "ohos.permission.ACCESS_NOTIFICATION_POLICY"
       }
     ],
     "abilities": [

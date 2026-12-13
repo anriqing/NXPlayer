@@ -1,4 +1,5 @@
 import { media } from '@kit.MediaKit';
+import { audio } from '@kit.AudioKit';
 import { window } from '@kit.ArkUI';
 import { AppContext } from '../common/AppContext';
 import { PlayerParams, Routes } from '../common/NavigationRoutes';
@@ -28,6 +29,8 @@ import { Limits } from '../common/Constants';
 import { TimeFormat } from '../utils/TimeFormat';
 import { PlayerOrientation } from '../service/library/AppSettings';
 import { shouldReconnect, reconnectDelayMs } from '../service/play/ReconnectPolicy';
+import { clampVolume, volumePercent } from '../utils/VolumeMapping';
+import { tapZoneFor } from '../utils/TapZone';
 import { pasteboard } from '@kit.BasicServicesKit';
 
 interface ClickEventWithPropagation extends ClickEvent {
@@ -49,7 +52,7 @@ export struct PlayerPage {
   @State isDragging: boolean = false;
   @State locked: boolean = false;
   @State speed: number = 1;
-  // Index into cycleScale()'s modes; 0 is SCALED_ASPECT (letterbox default).
+  // Index into setScaleIndex()'s modes; 0 is SCALED_ASPECT (letterbox default).
   @State scaleIndex: number = 0;
   @State showMore: boolean = false;
   @State queueVisible: boolean = false;
@@ -86,7 +89,30 @@ export struct PlayerPage {
   @State captureText: string = '';
   @State captureProgress: number = 0;
   @State captureTotal: number = 1;
+  @State systemVolume: number = 0;
+  @State systemVolumeMin: number = 0;
+  @State systemVolumeMax: number = 15;
+  @State systemVolumeReady: boolean = false;
   private captureToken: CaptureToken = new CaptureToken();
+  private audioVolumeManager: audio.AudioVolumeManager | undefined = undefined;
+  private applySystemVolume(level: number): void {
+    audio.getAudioManager().setVolume(audio.AudioVolumeType.MEDIA, level)
+      .catch((e: Error) => {
+        console.warn(`设置系统音量失败: ${e.message}`);
+        // Fallback for devices that reject the system-volume call: use the
+        // player's relative volume mapped from the device level.
+        this.engine.setVolume(volumePercent(level, this.systemVolumeMin,
+          this.systemVolumeMax) / 100);
+      });
+  }
+
+  private volumeListener = (event: audio.StreamVolumeEvent): void => {
+    this.systemVolume = clampVolume(event.volume, this.systemVolumeMin, this.systemVolumeMax);
+    console.info(`系统音量变化: ${event.volume}`);
+    if (this.osdMode === 'volume') {
+      this.osdPercent = volumePercent(this.systemVolume, this.systemVolumeMin, this.systemVolumeMax);
+    }
+  };
   @StorageProp('windowWidthVp') windowWidth: number = 360;
   private engine: PlayerEngine = new PlayerEngine();
   private volume: VolumeController = new VolumeController((v: number) => this.engine.setVolume(v));
@@ -118,6 +144,7 @@ export struct PlayerPage {
   // Auto-hide countdown for the control overlay (only runs while playing and
   // unlocked). Every control interaction and every re-show restarts it.
   private controlsTimer: number = -1;
+  private controlsMenuOpen: boolean = false;
   private disposed: boolean = false;
   // Once the player reports 'playing', a later AVPlayer error is a mid-playback
   // interruption (network drop / file went away) rather than a failed open.
@@ -128,6 +155,10 @@ export struct PlayerPage {
   private previewSession: PreviewSession | undefined = undefined;
   private previewStarted: boolean = false;
   private previewEpoch: number = 0;
+  private previewDurationMs: number = 0;
+  private lastObservedDurationMs: number = 0;
+  private durationStableTicks: number = 0;
+  private previewRequestTimer: number = -1;
   private progressKey: string = '';
   // Size reported by stat(), stored with history rows so the list can show the
   // file identity even though the key itself is size-independent.
@@ -146,9 +177,34 @@ export struct PlayerPage {
   private windowService: PlayerWindowService = new PlayerWindowService();
   private osdTimer: number = -1;
 
+  private initSystemVolume(): void {
+    try {
+      const manager = audio.getAudioManager().getVolumeManager();
+      const usage = audio.StreamUsage.STREAM_USAGE_MUSIC;
+      const min = manager.getMinVolumeByStream(usage);
+      const max = manager.getMaxVolumeByStream(usage);
+      const current = manager.getVolumeByStream(usage);
+      if (max <= min) {
+        this.systemVolumeReady = false;
+        return;
+      }
+      this.audioVolumeManager = manager;
+      this.systemVolumeMin = min;
+      this.systemVolumeMax = max;
+      this.systemVolume = clampVolume(current, min, max);
+      this.systemVolumeReady = true;
+      console.info(`系统音量初始化: min=${min} max=${max} current=${current}`);
+      manager.on('streamVolumeChange', usage, this.volumeListener);
+    } catch (e) {
+      console.warn(`初始化系统音量失败: ${(e as Error).message}`);
+      this.systemVolumeReady = false;
+    }
+  }
+
   async aboutToAppear(): Promise<void> {
     this.title = this.params.path;
     this.orientationMode = AppContext.settings.getPlayerOrientation();
+    this.initSystemVolume();
     this.syncQueueFlags();
     const ctx = AppContext.ctx;
     if (ctx !== undefined) {
@@ -173,6 +229,8 @@ export struct PlayerPage {
     this.error = '';
     this.playbackStarted = false;
     this.refiningError = false;
+    this.lastObservedDurationMs = 0;
+    this.durationStableTicks = 0;
     const source = AppContext.sourceStore.get(this.params.sourceId);
     if (source === undefined) {
       this.error = '来源不存在';
@@ -353,11 +411,25 @@ export struct PlayerPage {
         if (this.restartPending && this.engine.position() <= 1000) {
           this.restartPending = false;
         }
-        if (this.engine.duration() > 0) {
-          this.durationMs = this.engine.duration();
-        }
-        if (!this.previewStarted && this.durationMs > 0 && this.source !== undefined) {
-          this.startPreview();
+        const observed = this.engine.duration();
+        if (observed > 0) {
+          this.durationMs = observed;
+          if (Math.abs(observed - this.lastObservedDurationMs) <= 500) {
+            this.durationStableTicks += 1;
+          } else {
+            this.lastObservedDurationMs = observed;
+            this.durationStableTicks = 0;
+          }
+          // Wait for the duration to settle: a transient/partial value would
+          // build a strip that only covers the beginning of the video.
+          if (!this.previewStarted && this.durationStableTicks >= 2 && this.source !== undefined) {
+            this.startPreview();
+          } else if (this.previewStarted && this.previewDurationMs > 0 &&
+            Math.abs(observed - this.previewDurationMs) > 2000 &&
+            this.durationStableTicks >= 2) {
+            this.cancelPreview();
+            this.startPreview();
+          }
         }
         this.saveProgress(false);
       }, 500);
@@ -479,6 +551,7 @@ export struct PlayerPage {
       return;
     }
     this.previewStarted = true;
+    this.previewDurationMs = this.durationMs;
     const epoch = ++this.previewEpoch;
     const uris: string[] = [];
     let started = false;
@@ -520,9 +593,29 @@ export struct PlayerPage {
       });
   }
 
+  private requestPreviewAt(positionMs: number): void {
+    if (this.previewCount <= 0 || this.previewIntervalMs <= 0) {
+      return;
+    }
+    const index = Math.min(this.previewCount - 1,
+      Math.max(0, Math.floor(positionMs / this.previewIntervalMs)));
+    if (this.previewRequestTimer >= 0) {
+      clearTimeout(this.previewRequestTimer);
+    }
+    this.previewRequestTimer = setTimeout(() => {
+      this.previewRequestTimer = -1;
+      AppContext.preview.request(index);
+    }, 120);
+  }
+
   private cancelPreview(): void {
     this.previewStarted = false;
+    this.previewDurationMs = 0;
     this.previewEpoch++;
+    if (this.previewRequestTimer >= 0) {
+      clearTimeout(this.previewRequestTimer);
+      this.previewRequestTimer = -1;
+    }
     if (this.previewSession !== undefined) {
       this.previewSession.cancel();
       this.previewSession = undefined;
@@ -632,6 +725,14 @@ export struct PlayerPage {
   aboutToDisappear(): void {
     // Playback is over for this page; let queued thumbnail jobs run unimpeded.
     this.cancelPreview();
+    if (this.audioVolumeManager !== undefined) {
+      try {
+        this.audioVolumeManager.off('streamVolumeChange', this.volumeListener);
+      } catch (e) {
+        console.warn(`注销系统音量监听失败: ${(e as Error).message}`);
+      }
+      this.audioVolumeManager = undefined;
+    }
     this.windowService.restore();
     this.clearOsdTimer();
     if (this.reconnectTimer >= 0) {
@@ -676,6 +777,9 @@ export struct PlayerPage {
   // it again restarts the countdown.
   private scheduleControlsHide(): void {
     this.clearControlsTimer();
+    if (this.controlsMenuOpen) {
+      return;
+    }
     if (!this.showControls || !this.playing || this.locked) {
       return;
     }
@@ -691,6 +795,15 @@ export struct PlayerPage {
     if (this.controlsTimer >= 0) {
       clearTimeout(this.controlsTimer);
       this.controlsTimer = -1;
+    }
+  }
+
+  private onControlsMenuOpen(open: boolean): void {
+    this.controlsMenuOpen = open;
+    if (open) {
+      this.clearControlsTimer();
+    } else if (!this.showSpeedDialog) {
+      this.scheduleControlsHide();
     }
   }
 
@@ -823,19 +936,39 @@ export struct PlayerPage {
         this.showOsd('brightness', '', this.brightnessLevel * 100, 900);
       }
     } else {
-      // Accumulate vertical travel so slow drags still step the volume; one
-      // 10% step per 8vp, leftover carries forward.
+      // System media volume (0..device max) through AudioManager.setVolume, so
+      // the gesture can go above the level the system volume happened to be at.
+      // One device step per 8vp, leftover carries forward.
       this.volumeAccum += dyStep;
-      while (Math.abs(this.volumeAccum) >= 8) {
-        if (this.volumeAccum > 0) {
-          this.volume.decrease();
-          this.volumeAccum -= 8;
-        } else {
-          this.volume.increase();
-          this.volumeAccum += 8;
+      if (this.systemVolumeReady) {
+        const steps = Math.trunc(Math.abs(this.volumeAccum) / 8);
+        if (steps > 0) {
+          const before = this.systemVolume;
+          const down = this.volumeAccum > 0;
+          this.systemVolume = clampVolume(this.systemVolume + (down ? -steps : steps),
+            this.systemVolumeMin, this.systemVolumeMax);
+          this.volumeAccum += down ? -steps * 8 : steps * 8;
+          if (before !== this.systemVolume) {
+            this.applySystemVolume(this.systemVolume);
+            console.info(`系统音量手势: ${before} -> ${this.systemVolume}`);
+          }
         }
+        this.showOsd('volume', '', volumePercent(this.systemVolume,
+          this.systemVolumeMin, this.systemVolumeMax), 900);
+      } else {
+        // Fallback for devices without the system volume panel: this is the
+        // player's relative volume and cannot exceed the system level.
+        while (Math.abs(this.volumeAccum) >= 8) {
+          if (this.volumeAccum > 0) {
+            this.volume.decrease();
+            this.volumeAccum -= 8;
+          } else {
+            this.volume.increase();
+            this.volumeAccum += 8;
+          }
+        }
+        this.showOsd('volume', '应用音量', this.volume.current() * 100, 900);
       }
-      this.showOsd('volume', '', this.volume.current() * 100, 900);
     }
     this.touchPrevX = point.x;
     this.touchPrevY = point.y;
@@ -870,12 +1003,17 @@ export struct PlayerPage {
       this.clearTapTimer();
       this.lastTapMs = 0;
       const step = AppContext.settings.getDoubleTapSeekMs();
-      if (point.x < this.windowWidth / 2) {
+      const zone = tapZoneFor(point.x, this.windowWidth);
+      if (zone === 'back') {
         this.jump(-step);
         this.showOsd('seek', `« ${Math.round(step / 1000)}s`, -1, 600);
-      } else {
+      } else if (zone === 'forward') {
         this.jump(step);
         this.showOsd('seek', `${Math.round(step / 1000)}s »`, -1, 600);
+      } else {
+        const wasPlaying = this.playing;
+        this.togglePlayback();
+        this.showOsd('play', wasPlaying ? '已暂停' : '继续播放', -1, 600);
       }
       return;
     }
@@ -909,6 +1047,16 @@ export struct PlayerPage {
     }
     this.resetTouchState();
     this.longPressTriggered = false;
+  }
+
+  private togglePlayback(): void {
+    this.frameStepMode = false;
+    if (this.playing) {
+      this.engine.pause();
+      this.saveProgress(true);
+    } else {
+      this.engine.play();
+    }
   }
 
   private jump(deltaMs: number): void {
@@ -1092,19 +1240,18 @@ export struct PlayerPage {
     return slash >= 0 ? path.substring(slash + 1) : path;
   }
 
-  // Cycles the video scale through the three modes this SDK exposes. The cycle
-  // starts at letterbox (SCALED_ASPECT, preserving the aspect ratio), the
-  // default applied by PlayerEngine on 'prepared'. FIT_CROP then preserves the
-  // aspect ratio while filling the window (cropping the overflow); FIT stretches
-  // to fill, distorting non-matching aspect ratios.
-  private cycleScale(): void {
-    this.scaleIndex = (this.scaleIndex + 1) % 3;
+  private setScaleIndex(index: number): void {
     const modes: media.VideoScaleType[] = [
       media.VideoScaleType.VIDEO_SCALE_TYPE_SCALED_ASPECT,
       media.VideoScaleType.VIDEO_SCALE_TYPE_FIT_CROP,
       media.VideoScaleType.VIDEO_SCALE_TYPE_FIT
     ];
+    this.scaleIndex = Math.max(0, Math.min(modes.length - 1, index));
     this.engine.setScale(modes[this.scaleIndex]);
+  }
+
+  private scaleLabelText(): string {
+    return ['自适应', '填充', '拉伸'][this.scaleIndex];
   }
 
   // Lazily resolves and caches the page window for brightness and keep-screen-on.
@@ -1220,14 +1367,11 @@ export struct PlayerPage {
     return this.orientationMode === 'portrait' ? '竖屏' : '自动';
   }
 
-  private cycleOrientation(): void {
-    const modes: PlayerOrientation[] = ['auto', 'landscape', 'portrait'];
-    const index = modes.indexOf(this.orientationMode);
-    const next = modes[(index + 1) % modes.length];
-    this.orientationMode = next;
-    AppContext.settings.setPlayerOrientation(next);
+  private setOrientationMode(mode: PlayerOrientation): void {
+    this.orientationMode = mode;
+    AppContext.settings.setPlayerOrientation(mode);
     AppContext.settings.save();
-    this.windowService.applyOrientation(next).catch((err: Error) => {
+    this.windowService.applyOrientation(mode).catch((err: Error) => {
       console.warn(`切换方向失败: ${err.message}`);
     });
     this.showOsd('orientation', `方向：${this.orientationLabelText()}`, -1, 900);
@@ -1242,6 +1386,12 @@ export struct PlayerPage {
       AppContext.playbackPrefs.put(this.params.sourceId, this.params.path, speed);
       AppContext.playbackPrefs.save();
     }
+  }
+
+  private closeSpeedDialog(): void {
+    this.showSpeedDialog = false;
+    this.controlsMenuOpen = false;
+    this.scheduleControlsHide();
   }
 
   private currentItem(): MediaItem {
@@ -1538,24 +1688,18 @@ export struct PlayerPage {
             remainingMode: this.remainingMode,
             buffering: this.buffering,
             orientationLabel: this.orientationLabelText(),
+            scaleLabel: this.scaleLabelText(),
             hasPrev: this.hasPrev,
             hasNext: this.hasNext,
             speedOptions: [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4],
             previewUris: this.previewUris,
             previewIntervalMs: this.previewIntervalMs,
             previewCount: this.previewCount,
+            onMenuOpenChange: (open: boolean) => this.onControlsMenuOpen(open),
             onBack: () => this.pathStack.pop(),
             onTogglePlay: () => {
               this.touchControls();
-              this.frameStepMode = false;
-              // `playing` is derived from AVPlayer stateChange events; just
-              // issue the command and let the engine state drive the icon.
-              if (this.playing) {
-                this.engine.pause();
-                this.saveProgress(true);
-              } else {
-                this.engine.play();
-              }
+              this.togglePlayback();
             },
             onSeek: (ms: number) => {
               this.touchControls();
@@ -1563,10 +1707,14 @@ export struct PlayerPage {
                 console.warn(`seek 失败: ${err.message}`);
               });
               this.positionMs = ms;
+              this.requestPreviewAt(ms);
             },
             onSeekStateChange: (dragging: boolean) => {
               this.touchControls();
               this.isDragging = dragging;
+              if (dragging) {
+                this.requestPreviewAt(this.positionMs);
+              }
             },
             onSeekBy: (deltaMs: number) => {
               this.seekBy(deltaMs);
@@ -1577,15 +1725,17 @@ export struct PlayerPage {
             },
             onCustomSpeed: () => {
               this.touchControls();
+              this.controlsMenuOpen = true;
+              this.clearControlsTimer();
               this.showSpeedDialog = true;
             },
-            onScale: () => {
+            onScaleMode: (index: number) => {
               this.touchControls();
-              this.cycleScale();
+              this.setScaleIndex(index);
             },
-            onOrientation: () => {
+            onOrientationMode: (mode: string) => {
               this.touchControls();
-              this.cycleOrientation();
+              this.setOrientationMode(mode as PlayerOrientation);
             },
             onToggleTimeMode: () => {
               this.remainingMode = !this.remainingMode;
@@ -1839,14 +1989,15 @@ export struct PlayerPage {
           Stack() {
             Column()
               .width('100%').height('100%').backgroundColor('#66000000')
-              .onClick(() => this.showSpeedDialog = false)
+              .onClick(() => this.closeSpeedDialog())
             SpeedDialog({
               show: $showSpeedDialog,
               current: this.speed,
               onPick: (speed: number) => {
                 this.applySpeed(speed, AppContext.settings.getRememberSpeed());
+                this.closeSpeedDialog();
               },
-              onCancel: () => this.showSpeedDialog = false
+              onCancel: () => this.closeSpeedDialog()
             })
           }.width('100%').height('100%').alignContent(Alignment.Center)
         }

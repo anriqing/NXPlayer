@@ -56,7 +56,9 @@ export class FrameExtractor {
   // the SDK for a fixed width/height would stretch non-16:9 (e.g. vertical)
   // video, so the size request is left empty and the aspect ratio is preserved.
   static async frame(target: PlaybackTarget, positionMs: number, width: number,
-    height: number): Promise<image.PixelMap> {
+    height: number,
+    query: media.AVImageQueryOptions = media.AVImageQueryOptions.AV_IMAGE_QUERY_CLOSEST):
+    Promise<image.PixelMap> {
     const timeUs = Math.max(0, positionMs) * 1000;
     // Empty params: omit width/height so the SDK returns the frame at its
     // original size. A fixed size request would distort the aspect ratio.
@@ -67,8 +69,7 @@ export class FrameExtractor {
       try {
         pixelMap = await withTimeout((async (): Promise<image.PixelMap> => {
           await extractor.setUrlSource(target.url);
-          return extractor.fetchFrameByTime(timeUs,
-            media.AVImageQueryOptions.AV_IMAGE_QUERY_CLOSEST, params);
+          return extractor.fetchFrameByTime(timeUs, query, params);
         })(), Limits.FRAME_TIMEOUT_MS, '取帧');
       } finally {
         try {
@@ -82,8 +83,7 @@ export class FrameExtractor {
       try {
         pixelMap = await withTimeout((async (): Promise<image.PixelMap> => {
           generator.fdSrc = { fd: target.fd };
-          return generator.fetchFrameByTime(timeUs,
-            media.AVImageQueryOptions.AV_IMAGE_QUERY_CLOSEST, params);
+          return generator.fetchFrameByTime(timeUs, query, params);
         })(), Limits.FRAME_TIMEOUT_MS, '取帧');
       } finally {
         try {

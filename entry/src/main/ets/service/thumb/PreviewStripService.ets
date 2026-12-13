@@ -1,11 +1,16 @@
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
-import { MediaSource } from '../media/MediaSource';
+import { media } from '@kit.MediaKit';
+import { MediaSource, PlaybackTarget } from '../media/MediaSource';
 import { MediaItem } from '../../model/Types';
 import { FrameExtractor } from '../media/FrameExtractor';
 import { Limits, Paths } from '../../common/Constants';
-import { planFor, timeForIndex, PreviewPlan } from '../../utils/PreviewPlan';
+import {
+  isPreviewMetaCompatible, planFor, PREVIEW_PLAN_VERSION, PreviewMeta, PreviewPlan, timeForIndex
+} from '../../utils/PreviewPlan';
 import { sha1Hex } from '../../utils/Hash';
+import { AtomicJsonFile } from '../../utils/AtomicJsonFile';
+import { withTimeout } from '../../utils/Async';
 
 interface PreviewToken {
   cancelled: boolean;
@@ -52,6 +57,8 @@ export class PreviewStripService {
   private queue: PreviewJob[] = [];
   private running: boolean = false;
   private activeToken: PreviewToken = { cancelled: true };
+  private activeJob: PreviewJob | undefined = undefined;
+  private requestedIndex: number = -1;
 
   configure(cacheDir: string): void {
     this.cacheDir = cacheDir;
@@ -61,19 +68,49 @@ export class PreviewStripService {
     this.playerPlaying = value;
   }
 
+  // Ask the active strip to extract one frame before continuing its background
+  // pass. The player calls this while scrubbing so the current position gets a
+  // preview even when the rest of the strip has not been generated yet.
+  request(index: number): void {
+    if (index >= 0) {
+      this.requestedIndex = index;
+    }
+  }
+
   async start(source: MediaSource, item: MediaItem, durationMs: number,
     onFrame: (index: number, uri: string) => void): Promise<PreviewSession> {
     this.activeToken.cancelled = true;
+    this.activeJob = undefined;
+    this.requestedIndex = -1;
     const token: PreviewToken = { cancelled: false };
     this.activeToken = token;
     const plan = planFor(durationMs);
     if (plan.count === 0 || this.cacheDir === '') {
       return new PreviewSessionImpl(plan.count, plan.intervalMs, token);
     }
-    const hash = await sha1Hex(`v1|${item.sourceId}${String.fromCharCode(0)}${item.path}` +
+    // v2 also carries a meta file so a strip built for a shorter/transient
+    // duration can never be reused as if it covered the whole video.
+    const hash = await sha1Hex(`v2|${item.sourceId}${String.fromCharCode(0)}${item.path}` +
       `${String.fromCharCode(0)}${item.size}`);
     const dir = `${this.cacheDir}/${Paths.PREVIEW_DIR}/${hash}`;
     this.ensureDir(dir);
+    const emptyMeta: PreviewMeta = { version: -1, durationMs: 0, count: 0, intervalMs: 0 };
+    const meta = AtomicJsonFile.read<PreviewMeta>(this.metaPath(dir), emptyMeta);
+    if (!isPreviewMetaCompatible(meta, durationMs, plan)) {
+      this.clearFrames(dir);
+      const fresh: PreviewMeta = {
+        version: PREVIEW_PLAN_VERSION,
+        durationMs: durationMs,
+        count: plan.count,
+        intervalMs: plan.intervalMs
+      };
+      try {
+        AtomicJsonFile.write(this.metaPath(dir), fresh);
+      } catch (e) {
+        console.warn(`写入预览元数据失败: ${(e as Error).message}`);
+      }
+    }
+    console.info(`预览计划: duration=${durationMs} count=${plan.count} interval=${plan.intervalMs}`);
     const missing = this.loadExisting(dir, plan, onFrame);
     if (missing) {
       const job: PreviewJob = {
@@ -95,6 +132,27 @@ export class PreviewStripService {
 
   private framePath(dir: string, index: number): string {
     return `${dir}/${index}.jpg`;
+  }
+
+  private metaPath(dir: string): string {
+    return `${dir}/meta.json`;
+  }
+
+  private clearFrames(dir: string): void {
+    try {
+      for (const name of fs.listFileSync(dir)) {
+        if (name === 'meta.json') {
+          continue;
+        }
+        try {
+          fs.unlinkSync(`${dir}/${name}`);
+        } catch (e) {
+          // Best effort; a locked file is regenerated or skipped below.
+        }
+      }
+    } catch (e) {
+      // Missing/unreadable directory: the next write will recreate it.
+    }
   }
 
   private loadExisting(dir: string, plan: PreviewPlan,
@@ -137,47 +195,48 @@ export class PreviewStripService {
   }
 
   private async generate(job: PreviewJob): Promise<void> {
-    const pending: number[] = [];
+    const missing: Set<number> = new Set();
     for (let i = 0; i < job.plan.count; i++) {
       if (!fs.accessSync(this.framePath(job.dir, i))) {
-        pending.push(i);
+        missing.add(i);
       }
     }
-    if (pending.length === 0) {
+    if (missing.size === 0) {
       return;
     }
-    const target = await job.source.openForFrame(job.item.path);
+    console.info(`预览生成开始: ${job.plan.count} 帧, 缺失 ${missing.size}`);
+    const target = await withTimeout(job.source.openForFrame(job.item.path), 8000, '打开预览流');
+    this.activeJob = job;
     let failures = 0;
     try {
-      for (const index of pending) {
+      // Coarse pass first so the strip spans the entire video after ~12 frames;
+      // the remaining indices fill in afterwards. A frame requested by the
+      // scrubber jumps ahead of both passes.
+      const order = this.buildOrder(job.plan, missing);
+      for (const index of order) {
         if (job.token.cancelled) {
           return;
+        }
+        if (this.requestedIndex >= 0) {
+          const requested = this.requestedIndex;
+          this.requestedIndex = -1;
+          if (requested < job.plan.count && missing.has(requested) &&
+            !fs.accessSync(this.framePath(job.dir, requested))) {
+            failures = await this.extractOne(job, target, requested, failures);
+            if (failures >= 3) {
+              return;
+            }
+          }
+        }
+        if (fs.accessSync(this.framePath(job.dir, index))) {
+          continue;
         }
         if (this.playerPlaying) {
           await new Promise<void>((resolve) => setTimeout(() => resolve(), 200));
         }
-        try {
-          const pixelMap = await FrameExtractor.frame(target, timeForIndex(index, job.plan),
-            Limits.PREVIEW_WIDTH, Limits.PREVIEW_HEIGHT);
-          if (job.token.cancelled) {
-            // The session ended while this frame was being decoded; never notify
-            // the player with a frame from a previous file.
-            await pixelMap.release();
-            return;
-          }
-          try {
-            await this.writeJpeg(pixelMap, this.framePath(job.dir, index));
-            job.onFrame(index, fileUri.getUriFromPath(this.framePath(job.dir, index)));
-            failures = 0;
-          } finally {
-            await pixelMap.release();
-          }
-        } catch (e) {
-          failures += 1;
-          console.warn(`生成预览帧失败(${index}): ${(e as Error).message}`);
-          if (failures >= 3) {
-            return;
-          }
+        failures = await this.extractOne(job, target, index, failures);
+        if (failures >= 3) {
+          return;
         }
       }
     } finally {
@@ -186,9 +245,74 @@ export class PreviewStripService {
       } catch (e) {
         console.warn(`释放预览流失败: ${(e as Error).message}`);
       }
+      let ready = 0;
+      for (let i = 0; i < job.plan.count; i++) {
+        if (fs.accessSync(this.framePath(job.dir, i))) {
+          ready += 1;
+        }
+      }
+      console.info(`预览生成进度: ${ready}/${job.plan.count}`);
+      if (this.activeJob === job) {
+        this.activeJob = undefined;
+        this.requestedIndex = -1;
+      }
       this.enforceCap().catch(() => {
       });
     }
+  }
+
+  private buildOrder(plan: PreviewPlan, missing: Set<number>): number[] {
+    const order: number[] = [];
+    const seen: Set<number> = new Set();
+    const stride = Math.max(1, Math.ceil(plan.count / 12));
+    for (let i = 0; i < plan.count; i += stride) {
+      if (missing.has(i)) {
+        order.push(i);
+        seen.add(i);
+      }
+    }
+    for (let i = 0; i < plan.count; i++) {
+      if (missing.has(i) && !seen.has(i)) {
+        order.push(i);
+      }
+    }
+    return order;
+  }
+
+  private async extractOne(job: PreviewJob, target: PlaybackTarget, index: number,
+    failures: number): Promise<number> {
+    const positionMs = timeForIndex(index, job.plan);
+    let pixelMap: image.PixelMap | undefined = undefined;
+    try {
+      // Keyframes are cheaper to reach on SMB; fall back to the nearest frame
+      // when a far keyframe cannot be decoded.
+      pixelMap = await FrameExtractor.frame(target, positionMs,
+        Limits.PREVIEW_WIDTH, Limits.PREVIEW_HEIGHT,
+        media.AVImageQueryOptions.AV_IMAGE_QUERY_PREVIOUS_SYNC);
+    } catch (e) {
+      try {
+        pixelMap = await FrameExtractor.frame(target, positionMs,
+          Limits.PREVIEW_WIDTH, Limits.PREVIEW_HEIGHT,
+          media.AVImageQueryOptions.AV_IMAGE_QUERY_CLOSEST);
+      } catch (e2) {
+        console.warn(`生成预览帧失败(${index}): ${(e2 as Error).message}`);
+        return failures + 1;
+      }
+    }
+    if (pixelMap === undefined) {
+      return failures + 1;
+    }
+    if (job.token.cancelled) {
+      await pixelMap.release();
+      return failures;
+    }
+    try {
+      await this.writeJpeg(pixelMap, this.framePath(job.dir, index));
+      job.onFrame(index, fileUri.getUriFromPath(this.framePath(job.dir, index)));
+    } finally {
+      await pixelMap.release();
+    }
+    return 0;
   }
 
   private async writeJpeg(pixelMap: image.PixelMap, path: string): Promise<void> {
@@ -263,6 +387,8 @@ export class PreviewStripService {
       return;
     }
     this.activeToken.cancelled = true;
+    this.activeJob = undefined;
+    this.requestedIndex = -1;
     this.queue = [];
     const paths: string[] = [];
     const sizes: number[] = [];

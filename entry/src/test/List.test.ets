@@ -34,6 +34,8 @@ import mediaSourceKindTest from './MediaSourceKind.test';
 import chapterProbeTest from './ChapterProbe.test';
 import timecodeTest from './Timecode.test';
 import capturePlanTest from './CapturePlan.test';
+import volumeMappingTest from './VolumeMapping.test';
+import tapZoneTest from './TapZone.test';
 
 export default function testsuite() {
   smokeTest();
@@ -70,6 +72,8 @@ export default function testsuite() {
   chapterProbeTest();
   timecodeTest();
   capturePlanTest();
+  volumeMappingTest();
+  tapZoneTest();
   thumbPolicyTest();
   mediaSourceKindTest();
 }

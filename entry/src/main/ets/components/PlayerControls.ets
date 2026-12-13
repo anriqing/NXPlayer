@@ -31,7 +31,7 @@ export struct PlayerControls {
   @Prop previewUris: string[] = [];
   @Prop previewIntervalMs: number = 0;
   @Prop previewCount: number = 0;
-  @State showSpeedMenu: boolean = false;
+  @Prop scaleLabel: string = '自适应';
   @State scrubbing: boolean = false;
   onBack: () => void = () => {};
   onTogglePlay: () => void = () => {};
@@ -40,8 +40,9 @@ export struct PlayerControls {
   onSeekBy: (deltaMs: number) => void = () => {};
   onSpeed: (speed: number) => void = () => {};
   onCustomSpeed: () => void = () => {};
-  onScale: () => void = () => {};
-  onOrientation: () => void = () => {};
+  onScaleMode: (index: number) => void = () => {};
+  onOrientationMode: (mode: string) => void = () => {};
+  onMenuOpenChange: (open: boolean) => void = () => {};
   onToggleTimeMode: () => void = () => {};
   onLock: () => void = () => {};
   onMore: () => void = () => {};
@@ -80,6 +81,41 @@ export struct PlayerControls {
       return `-${TimeFormat.duration(rest)}`;
     }
     return TimeFormat.duration(this.durationMs);
+  }
+
+  private speedMenu(): MenuElement[] {
+    const items: MenuElement[] = [];
+    for (const value of this.speedOptions) {
+      items.push({ value: speedLabel(value), action: () => this.onSpeed(value) });
+    }
+    items.push({ value: '自定义…', action: () => this.onCustomSpeed() });
+    return items;
+  }
+
+  private scaleMenu(): MenuElement[] {
+    const items: MenuElement[] = [
+      { value: '自适应', action: () => this.onScaleMode(0) },
+      { value: '填充（裁剪）', action: () => this.onScaleMode(1) },
+      { value: '拉伸', action: () => this.onScaleMode(2) }
+    ];
+    return items;
+  }
+
+  private orientationMenu(): MenuElement[] {
+    const items: MenuElement[] = [
+      { value: '自动', action: () => this.onOrientationMode('auto') },
+      { value: '横屏', action: () => this.onOrientationMode('landscape') },
+      { value: '竖屏', action: () => this.onOrientationMode('portrait') }
+    ];
+    return items;
+  }
+
+  private menuOptions(): MenuOptions {
+    return {
+      placement: Placement.Top,
+      onAppear: () => this.onMenuOpenChange(true),
+      onDisappear: () => this.onMenuOpenChange(false)
+    };
   }
 
   @Builder
@@ -132,32 +168,6 @@ export struct PlayerControls {
           .width(40).height(40).backgroundColor('#33FFFFFF')
           .onClick(() => this.onMore())
         }.width('100%').padding(12)
-
-        if (this.showSpeedMenu) {
-          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
-            ForEach(this.speedOptions, (value: number) => {
-              Button(speedLabel(value))
-                .fontSize(13)
-                .backgroundColor(Math.abs(this.currentSpeed - value) < 0.001 ? PLAYER_ACCENT : '#33FFFFFF')
-                .fontColor(Math.abs(this.currentSpeed - value) < 0.001 ? PLAYER_ON_ACCENT : Color.White)
-                .margin(4)
-                .onClick(() => {
-                  this.showSpeedMenu = false;
-                  this.onSpeed(value);
-                })
-            }, (value: number) => String(value))
-            Button('自定义…')
-              .fontSize(13)
-              .backgroundColor('#33FFFFFF')
-              .margin(4)
-              .onClick(() => {
-                this.showSpeedMenu = false;
-                this.onCustomSpeed();
-              })
-          }
-          .width('100%')
-          .padding({ left: 12, right: 12 })
-        }
 
         Blank()
 
@@ -215,11 +225,18 @@ export struct PlayerControls {
           Button(`倍速 ${speedLabel(this.currentSpeed)}`)
             .fontSize(12)
             .backgroundColor('#33FFFFFF')
-            .onClick(() => this.showSpeedMenu = !this.showSpeedMenu)
-          Button('比例').fontSize(12).backgroundColor('#33FFFFFF')
-            .onClick(() => this.onScale())
-          Button(`方向 ${this.orientationLabel}`).fontSize(12).backgroundColor('#33FFFFFF')
-            .onClick(() => this.onOrientation())
+            .onClick(() => this.onMenuOpenChange(true))
+            .bindMenu(this.speedMenu(), this.menuOptions())
+          Button(`比例 ${this.scaleLabel}`)
+            .fontSize(12)
+            .backgroundColor('#33FFFFFF')
+            .onClick(() => this.onMenuOpenChange(true))
+            .bindMenu(this.scaleMenu(), this.menuOptions())
+          Button(`方向 ${this.orientationLabel}`)
+            .fontSize(12)
+            .backgroundColor('#33FFFFFF')
+            .onClick(() => this.onMenuOpenChange(true))
+            .bindMenu(this.orientationMenu(), this.menuOptions())
           Blank()
           Text(`${Math.round(this.seekStepMs / 1000)} 秒`).fontSize(11).fontColor('#CCFFFFFF')
         }.width('100%').padding({ left: 16, right: 16, bottom: 12 })

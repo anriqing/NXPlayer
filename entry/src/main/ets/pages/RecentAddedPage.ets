@@ -20,6 +20,49 @@ import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
 import { Type, Control } from '../common/Typography';
 import { pasteboard } from '@kit.BasicServicesKit';
 
+interface RecentRow {
+  key: string;
+  header: boolean;
+  title: string;
+  entries: RecentEntry[];
+}
+
+// LazyForEach data source for the flattened group/row layout. Only visible rows
+// create VideoCards, so a 3000+ entry library no longer builds thousands of
+// cards (and thumbnail requests) during the page transition.
+class RecentRowSource implements IDataSource {
+  private rows: RecentRow[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number {
+    return this.rows.length;
+  }
+
+  getData(index: number): RecentRow {
+    return this.rows[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index = this.listeners.indexOf(listener);
+    if (index >= 0) {
+      this.listeners.splice(index, 1);
+    }
+  }
+
+  setRows(rows: RecentRow[]): void {
+    this.rows = rows;
+    for (const listener of this.listeners) {
+      listener.onDataReloaded();
+    }
+  }
+}
+
 // Cross-source "recently added" list. Entries are served from the per-source
 // indexes on disk first (works offline), then a background scan refreshes them.
 // Baseline scans mark nothing NEW; incremental scans mark files first seen at or
@@ -56,9 +99,11 @@ export struct RecentAddedPage {
   @State infoWidth: number = 0;
   @State infoHeight: number = 0;
   @State infoBitrate: string = '';
-  @StorageProp('windowWidthVp') windowWidth: number = 360;
+  @StorageProp('windowWidthVp') @Watch('onWidthChange') windowWidth: number = 360;
   private indexStore: RecentIndexStore = new RecentIndexStore('');
   private mediaSources: Map<string, MediaSource> = new Map();
+  private rowSource: RecentRowSource = new RecentRowSource();
+  private dataVersion: number = 0;
 
   aboutToAppear(): void {
     this.sources = AppContext.sourceStore.list().filter((s) => s.enabled);
@@ -73,7 +118,10 @@ export struct RecentAddedPage {
 
   onScanDone(): void {
     this.reloadCache();
-    this.entries = this.entries.slice();
+  }
+
+  onWidthChange(): void {
+    this.rebuildRows();
   }
 
   private visibleSources(): Source[] {
@@ -95,6 +143,53 @@ export struct RecentAddedPage {
     const visible = visibleEntries(all, undefined, Date.now(), 0);
     visible.sort((a, b) => (b.modified ?? b.firstSeen) - (a.modified ?? a.firstSeen));
     this.entries = visible;
+    this.dataVersion += 1;
+    this.rebuildRows();
+  }
+
+  private columns(): number {
+    if (this.windowWidth < 600) {
+      return 1;
+    }
+    if (this.windowWidth < 840) {
+      return 2;
+    }
+    if (this.windowWidth <= 1200) {
+      return 3;
+    }
+    return 5;
+  }
+
+  private rebuildRows(): void {
+    const groupTitles: string[] = ['今天', '昨天', '本周', '更早'];
+    const groups = groupEntries(this.entries, Date.now());
+    const groupKeys: TimeGroup[] = [TimeGroup.TODAY, TimeGroup.YESTERDAY,
+      TimeGroup.THIS_WEEK, TimeGroup.EARLIER];
+    const columns = this.columns();
+    const rows: RecentRow[] = [];
+    for (let g = 0; g < groupKeys.length; g++) {
+      const group = groups.get(groupKeys[g]) ?? [];
+      if (group.length === 0) {
+        continue;
+      }
+      const title = groupTitles[g];
+      rows.push({
+        key: `h|${this.dataVersion}|${columns}|${title}|${group.length}|${group[0].key}`,
+        header: true,
+        title: title,
+        entries: []
+      });
+      for (let i = 0; i < group.length; i += columns) {
+        const slice = group.slice(i, i + columns);
+        rows.push({
+          key: `r|${this.dataVersion}|${columns}|${title}|${i}|${slice[0].key}`,
+          header: false,
+          title: '',
+          entries: slice
+        });
+      }
+    }
+    this.rowSource.setRows(rows);
   }
 
   // A corrupt index was backed up by the store. Reset the source's baseline so
@@ -233,7 +328,8 @@ export struct RecentAddedPage {
     for (const source of this.sources) {
       await this.resolveSource(source.id);
     }
-    this.entries = this.entries.slice();
+    this.dataVersion += 1;
+    this.rebuildRows();
   }
 
   private async startPickCover(): Promise<void> {
@@ -381,30 +477,13 @@ export struct RecentAddedPage {
     };
   }
 
-  // Card width by breakpoint: 1 per row on phones, 2 on small tablets, 3 on
-  // large tablets/landscape, 5 above 1200vp. A wrapping Flex is used instead of
-  // a Grid because the sections already live inside a scrolling List; a nested
-  // Grid would claim its own scrolling and collapse to an ambiguous height.
-  private recentItemWidth(): string {
-    if (this.windowWidth < 600) {
-      return '100%';
-    }
-    if (this.windowWidth < 840) {
-      return '50%';
-    }
-    if (this.windowWidth <= 1200) {
-      return '33.3%';
-    }
-    return '20%';
-  }
-
-  // Group headers stay outside the wrapping row so they span the full width.
   @Builder
-  groupContent(title: string, group: RecentEntry[]) {
-    if (group.length > 0) {
-      RecentGroupHeader({ title: title })
-      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
-        ForEach(group, (entry: RecentEntry) => {
+  rowContent(row: RecentRow) {
+    if (row.header) {
+      RecentGroupHeader({ title: row.title })
+    } else {
+      Row() {
+        ForEach(row.entries, (entry: RecentEntry) => {
           Column() {
             VideoCard({
               item: this.toItem(entry),
@@ -422,11 +501,13 @@ export struct RecentAddedPage {
                 });
               }))
           }
-          .width(this.recentItemWidth())
+          .width(`${100 / this.columns()}%`)
           .padding(6)
           .opacity(entry.missing === true ? 0.35 : 1)
         }, (entry: RecentEntry) => this.cardKey(entry))
       }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
       .padding({ left: 10, right: 10 })
     }
   }
@@ -488,18 +569,15 @@ export struct RecentAddedPage {
             EmptyState({ title: this.scanning ? '正在扫描…' : '暂无新文件', hint: this.emptyHint() })
           } else {
             List({ space: 4 }) {
-              ListItem() {
-                Column() {
-                  this.groupContent('今天', this.groupedEntries().get(TimeGroup.TODAY) ?? [])
-                  this.groupContent('昨天', this.groupedEntries().get(TimeGroup.YESTERDAY) ?? [])
-                  this.groupContent('本周', this.groupedEntries().get(TimeGroup.THIS_WEEK) ?? [])
-                  this.groupContent('更早', this.groupedEntries().get(TimeGroup.EARLIER) ?? [])
+              LazyForEach(this.rowSource, (row: RecentRow) => {
+                ListItem() {
+                  this.rowContent(row)
                 }
-                .width('100%')
-              }
+              }, (row: RecentRow) => row.key)
             }
             .layoutWeight(1)
             .width('100%')
+            .cachedCount(4)
           }
         }
         .onRefreshing(() => {
@@ -648,7 +726,4 @@ export struct RecentAddedPage {
     .hideTitleBar(true)
   }
 
-  private groupedEntries(): Map<TimeGroup, RecentEntry[]> {
-    return groupEntries(this.entries, Date.now());
-  }
 }

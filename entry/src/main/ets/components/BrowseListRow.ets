@@ -13,8 +13,8 @@ import { FolderCoverLoader } from '../service/library/FolderCoverLoader';
 export struct BrowseListRow {
   item: MediaItem = { sourceId: '', path: '', name: '', size: 0, isDir: false, playable: false };
   isNew: boolean = false;
-  selectable: boolean = false;
-  selected: boolean = false;
+  @Prop selectable: boolean = false;
+  @Prop selected: boolean = false;
   progressRatio: number = 0;
   progressLabel: string = '';
   onOpen: () => void = () => {};
@@ -55,12 +55,18 @@ export struct BrowseListRow {
 
   build() {
     Row({ space: 10 }) {
-      if (this.selectable) {
-        Text(this.selected ? '✓' : '').fontSize(13)
-          .fontColor(this.colors().onAccent)
-          .width(22).height(22).textAlign(TextAlign.Center)
-          .backgroundColor(this.selected ? this.colors().accent : this.colors().divider)
-          .borderRadius(11)
+      if (this.selectable && !this.item.isDir) {
+        Text(this.selected ? '✓' : '')
+          .fontSize(this.selected ? 14 : 11)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.selected ? this.colors().onAccent : this.colors().textSecondary)
+          .width(24).height(24).textAlign(TextAlign.Center)
+          .backgroundColor(this.selected ? this.colors().accent : 'transparent')
+          .border({
+            width: 1.5,
+            color: this.selected ? this.colors().accent : this.colors().textSecondary
+          })
+          .borderRadius(12)
       }
 
       if (this.item.isDir) {
@@ -95,7 +101,9 @@ export struct BrowseListRow {
 
       Column({ space: 3 }) {
         Row({ space: 6 }) {
-          Text(this.item.name).fontSize(Type.Title).fontColor(this.colors().textPrimary)
+          Text(this.item.name).fontSize(Type.Title)
+            .fontColor(this.selected ? this.colors().accent : this.colors().textPrimary)
+            .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
           if (this.isNew) {
             Text('NEW').fontSize(Type.Badge).fontColor(AppTheme.colors(this.isDark).onAccent)
@@ -126,7 +134,11 @@ export struct BrowseListRow {
     .height(64)
     .padding({ left: 10, right: 12 })
     .borderRadius(10)
-    .backgroundColor(this.colors().surface)
+    .border({
+      width: this.selectable && this.selected ? 1.5 : 0,
+      color: this.colors().accent
+    })
+    .backgroundColor(this.selectable && this.selected ? this.colors().surfaceAlt : this.colors().surface)
     .onClick(() => this.onOpen())
     .priorityGesture(LongPressGesture({ repeat: false }).onAction(() => this.onLongPress()))
   }

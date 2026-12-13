@@ -19,8 +19,8 @@ export struct VideoCard {
   thumbUri: string = '';
   isNew: boolean = false;
   source: MediaSource | undefined = undefined;
-  selectable: boolean = false;
-  selected: boolean = false;
+  @Prop selectable: boolean = false;
+  @Prop selected: boolean = false;
   progressRatio: number = 0;
   progressLabel: string = '';
   cachedThumbUri: string = '';
@@ -144,12 +144,15 @@ export struct VideoCard {
             .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(4)
             .position({ x: this.selectable ? 34 : 6, y: 6 })
         }
-        if (this.selectable) {
-          Text(this.selected ? '✓' : '').fontSize(14)
+        if (this.selectable && !this.item.isDir) {
+          Text(this.selected ? '✓' : '')
+            .fontSize(this.selected ? 16 : 12)
+            .fontWeight(FontWeight.Bold)
             .fontColor(AppTheme.colors(this.isDark).onAccent)
-            .width(24).height(24).textAlign(TextAlign.Center)
+            .width(26).height(26).textAlign(TextAlign.Center)
             .backgroundColor(this.selected ? AppTheme.colors(this.isDark).accent : '#66000000')
-            .borderRadius(12).position({ x: 6, y: 6 })
+            .border({ width: 1.5, color: Color.White })
+            .borderRadius(13).position({ x: 6, y: 6 })
         }
         if (this.isNew) {
           Text('NEW').fontSize(Type.Badge).fontColor(AppTheme.colors(this.isDark).onAccent)
@@ -188,11 +191,30 @@ export struct VideoCard {
         // Dark backing so the pillarbox bars around a vertical cover read as
         // intentional letterboxing rather than an empty/missing image.
         .borderRadius(8).clip(true).backgroundColor('#111111')
+        if (this.selectable && !this.item.isDir && !this.selected) {
+          // Dim the unselected covers so the accent-bordered selection stands
+          // out at a glance on busy thumbnails.
+          Column()
+            .width('100%').height('100%')
+            .backgroundColor('#33000000')
+            .borderRadius(10)
+            .hitTestBehavior(HitTestMode.None)
+        }
+        if (this.selectable && !this.item.isDir && this.selected) {
+          Column()
+            .width('100%').height('100%')
+            .border({ width: 3, color: AppTheme.colors(this.isDark).accent })
+            .borderRadius(10)
+            .hitTestBehavior(HitTestMode.None)
+        }
       }
       .width('100%').aspectRatio(16 / 9)
 
       Text(this.item.name).fontSize(13)
-        .fontColor(AppTheme.colors(this.isDark).textPrimary)
+        .fontColor(this.selectable && this.selected
+          ? AppTheme.colors(this.isDark).accent
+          : AppTheme.colors(this.isDark).textPrimary)
+        .fontWeight(this.selectable && this.selected ? FontWeight.Medium : FontWeight.Normal)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%').margin({ top: 6 })
       Text(this.subtitle())

@@ -24,7 +24,7 @@ export struct SpeedDialog {
     Column({ space: 12 }) {
       Text('播放速度').fontSize(18).fontWeight(FontWeight.Bold)
         .fontColor(AppTheme.colors(this.isDark).textPrimary)
-      Text(this.label(this.value)).fontSize(24).fontColor(AppTheme.colors(this.isDark).accent)
+      Text(this.label(this.value)).fontSize(24).fontColor(AppTheme.colors(this.isDark).accentText)
       Slider({
         value: this.value,
         min: AppSettings.MIN_SPEED,

@@ -85,6 +85,7 @@ hdc shell aa test -b com.nxplayer.app -m entry_test -s unittest OpenHarmonyTestR
 |---|---|
 | [设计 SPEC](docs/superpowers/specs/2026-12-12-nxplayer-design.md) | 需求、验收标准、技术选型、数据模型、错误处理与里程碑 |
 | [实施计划](docs/superpowers/plans/2026-12-12-nxplayer-v1.md) | 20 个任务的实现步骤、接口与测试要求 |
+| [视觉识别重构](docs/superpowers/specs/2026-12-13-nxplayer-visual-identity-design.md) | 图标规范（石墨 + 电光青）、配色 token、对比度与用色规则 |
 | [安装与签名](docs/安装与签名.md) | 自动签名、新设备 UDID、构建/安装/测试命令、纯净模式、错误码 |
 | [验收记录](docs/验收记录.md) | SPEC 10.3 的 12 条用例、自动化/设备测试证据、偏差与已知限制 |
 | [SMB 选型记录](docs/spike/smb-selection.md) | libsmb2 + libsmbclient 混合方案的实测与指标 |

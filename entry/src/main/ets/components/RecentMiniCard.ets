@@ -42,7 +42,8 @@ export struct RecentMiniCard {
           }.width('100%').height('100%').justifyContent(FlexAlign.Center)
         }
         if (this.isNew) {
-          Text('NEW').fontSize(Type.Badge).fontColor('#1E222B').backgroundColor('#E08A2E')
+          Text('NEW').fontSize(Type.Badge).fontColor(AppTheme.colors(this.isDark).onAccent)
+            .backgroundColor(AppTheme.colors(this.isDark).accent)
             .padding({ left: 4, right: 4 }).borderRadius(3).margin(4)
         }
         if (this.entry.durationMs !== undefined && this.entry.durationMs > 0) {

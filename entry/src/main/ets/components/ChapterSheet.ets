@@ -45,7 +45,7 @@ export struct ChapterSheet {
               }
               .width('100%')
               .padding(10)
-              .backgroundColor(index === this.currentIndex ? '#33E08A2E' : '#00000000')
+              .backgroundColor(index === this.currentIndex ? this.colors().accentSoft : '#00000000')
               .borderRadius(6)
             }.onClick(() => {
               this.onSeek(chapter.startMs);

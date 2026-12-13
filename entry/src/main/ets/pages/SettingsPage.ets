@@ -259,7 +259,7 @@ export struct SettingsPage {
 
           Button('删除此来源')
             .width('90%').height(Control.Row).fontSize(Type.Title)
-            .backgroundColor(this.isDark ? '#3A2320' : '#F7E7E3')
+            .backgroundColor(this.colors().dangerSoft)
             .fontColor(this.colors().danger)
             .enabled(!this.deleting)
             .onClick(() => this.deleteSource().catch((err: Error) => {

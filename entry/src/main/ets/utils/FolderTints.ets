@@ -1,23 +1,24 @@
-// Deterministic warm tints for folder tiles. The hash keeps a folder's color
+// Deterministic cool tints for folder tiles. The hash keeps a folder's color
 // stable across visits, and the four families stay distinguishable without
-// turning the grid into a color wheel.
+// turning the grid into a color wheel. Values follow the graphite/cyan palette:
+// slate and deep-teal families instead of the old warm sand/orange set.
 export interface FolderTint {
   bg: string;
   icon: string;
 }
 
 const LIGHT: FolderTint[] = [
-  { bg: '#F5E8D2', icon: '#B4761F' },
-  { bg: '#F4E3DA', icon: '#B4552D' },
-  { bg: '#ECEBDD', icon: '#77713A' },
-  { bg: '#E7EAF0', icon: '#4C5F7A' }
+  { bg: '#E6F2F1', icon: '#1E7C74' },
+  { bg: '#E7ECF4', icon: '#3F5B86' },
+  { bg: '#ECEEF2', icon: '#5A6473' },
+  { bg: '#E2EFF3', icon: '#2F6A78' }
 ];
 
 const DARK: FolderTint[] = [
-  { bg: '#2C2720', icon: '#E0A45C' },
-  { bg: '#2E2521', icon: '#E0895F' },
-  { bg: '#2A2B24', icon: '#B9B98A' },
-  { bg: '#242A33', icon: '#8FA3C2' }
+  { bg: '#15302E', icon: '#5FD8C8' },
+  { bg: '#1C2534', icon: '#7E9CC8' },
+  { bg: '#232830', icon: '#A6B0C0' },
+  { bg: '#1B2A30', icon: '#6FC6CE' }
 ];
 
 export class FolderTints {

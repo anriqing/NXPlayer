@@ -55,7 +55,7 @@ export struct ContinueCard {
           Row() {
             Blank()
             Text(remainingLabel(this.entry.positionMs, this.entry.durationMs))
-              .fontSize(Type.Badge).fontColor('#F3ECDF')
+              .fontSize(Type.Badge).fontColor('#E9EEF4')
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .backgroundColor('#B314171D').borderRadius(4)
           }.width('100%')

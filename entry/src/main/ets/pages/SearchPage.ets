@@ -281,7 +281,7 @@ export struct SearchPage {
                 Text('最近搜索').fontSize(Type.Body).fontColor(this.colors().textSecondary)
                   .layoutWeight(1)
                 Button('清空').fontSize(Type.Body).height(Control.Chip)
-                  .backgroundColor(this.isDark ? '#24E5675C' : '#24B83A2E')
+                  .backgroundColor(this.colors().dangerSoft)
                   .fontColor(this.colors().danger)
                   .onClick(() => this.clearHistory())
               }.width('100%').padding({ left: 16, right: 16, top: 8 })

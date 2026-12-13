@@ -91,7 +91,8 @@ export struct BrowseListRow {
           Text(this.item.name).fontSize(Type.Title).fontColor(this.colors().textPrimary)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
           if (this.isNew) {
-            Text('NEW').fontSize(Type.Badge).fontColor('#1E222B').backgroundColor('#E08A2E')
+            Text('NEW').fontSize(Type.Badge).fontColor(AppTheme.colors(this.isDark).onAccent)
+              .backgroundColor(AppTheme.colors(this.isDark).accent)
               .padding({ left: 4, right: 4, top: 1, bottom: 1 }).borderRadius(4)
           }
         }.width('100%')

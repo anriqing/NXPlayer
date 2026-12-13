@@ -297,7 +297,7 @@ export struct SourcesPage {
             Text('继续观看').fontSize(16).fontWeight(FontWeight.Bold)
               .fontColor(this.colors().textPrimary).layoutWeight(1)
             Button('全部').fontSize(Type.Meta).height(Control.Chip)
-              .backgroundColor('#00000000').fontColor(this.colors().accent)
+              .backgroundColor('#00000000').fontColor(this.colors().accentText)
               .onClick(() => this.pathStack.pushPath({ name: Routes.HISTORY }))
           }.width('100%').padding({ left: 16, right: 16 })
 
@@ -323,7 +323,7 @@ export struct SourcesPage {
             Text('最近添加').fontSize(16).fontWeight(FontWeight.Bold)
               .fontColor(this.colors().textPrimary).layoutWeight(1)
             Button('查看全部').fontSize(Type.Meta).height(Control.Chip)
-              .backgroundColor('#00000000').fontColor(this.colors().accent)
+              .backgroundColor('#00000000').fontColor(this.colors().accentText)
               .onClick(() => this.pathStack.pushPath({ name: Routes.RECENT }))
           }.width('100%').padding({ left: 16, right: 16, top: 4 })
 

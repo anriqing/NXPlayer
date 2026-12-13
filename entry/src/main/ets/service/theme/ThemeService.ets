@@ -8,32 +8,32 @@ import { AppTheme } from './AppTheme';
 // and dark sets are both registered; the active color mode picks one.
 const COMPONENT_THEME: CustomTheme = {
   colors: {
-    brand: '#A85A08',
-    warning: '#B4761F',
-    alert: '#B83A2E',
-    fontPrimary: '#1E222B',
-    fontSecondary: '#6E6A62',
-    fontOnPrimary: '#FAF7F1',
-    fontOnSecondary: '#1E222B',
-    container: '#FAF7F1',
-    compBackgroundPrimary: '#FAF7F1',
-    compBackgroundSecondary: '#F2EDE3',
+    brand: '#1FB6A8',
+    warning: '#9A6A10',
+    alert: '#C0392E',
+    fontPrimary: '#131922',
+    fontSecondary: '#5F6B7A',
+    fontOnPrimary: '#04191B',
+    fontOnSecondary: '#131922',
+    container: '#F6F8FA',
+    compBackgroundPrimary: '#F6F8FA',
+    compBackgroundSecondary: '#EDF1F5',
     compBackgroundTertiary: '#FFFFFF',
-    compBackgroundNeutral: '#E4DCCD'
+    compBackgroundNeutral: '#E1E7ED'
   },
   darkColors: {
-    brand: '#E08A2E',
-    warning: '#C9903F',
-    alert: '#E5675C',
-    fontPrimary: '#F3ECDF',
-    fontSecondary: '#9AA1AD',
-    fontOnPrimary: '#1E222B',
-    fontOnSecondary: '#F3ECDF',
-    container: '#14171D',
-    compBackgroundPrimary: '#14171D',
-    compBackgroundSecondary: '#1E222B',
-    compBackgroundTertiary: '#262B36',
-    compBackgroundNeutral: '#2E3440'
+    brand: '#2FD6C6',
+    warning: '#D6A657',
+    alert: '#F2685E',
+    fontPrimary: '#E9EEF4',
+    fontSecondary: '#8B97A6',
+    fontOnPrimary: '#07161A',
+    fontOnSecondary: '#E9EEF4',
+    container: '#0F1318',
+    compBackgroundPrimary: '#0F1318',
+    compBackgroundSecondary: '#171D25',
+    compBackgroundTertiary: '#212832',
+    compBackgroundNeutral: '#2A3340'
   }
 };
 

@@ -122,7 +122,7 @@ export struct HistoryPage {
           Text('播放历史').fontSize(Type.Display).fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary).layoutWeight(1)
           Button('清空').fontSize(Type.Body).height(Control.Chip)
-            .backgroundColor(this.isDark ? '#24E5675C' : '#24B83A2E')
+            .backgroundColor(this.colors().dangerSoft)
             .fontColor(this.colors().danger)
             .onClick(() => {
               this.clearAll().catch((err: Error) => {

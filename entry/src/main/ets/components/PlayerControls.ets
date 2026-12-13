@@ -1,4 +1,10 @@
 import { TimeFormat } from '../utils/TimeFormat';
+import { AppTheme } from '../service/theme/AppTheme';
+
+// The player is always dark, so it borrows the dark palette's accent directly
+// instead of hard-coding the hex a second time.
+const PLAYER_ACCENT: string = AppTheme.colors(true).accent;
+const PLAYER_ON_ACCENT: string = AppTheme.colors(true).onAccent;
 
 function speedLabel(value: number): string {
   return Math.abs(value - 1) < 0.001 ? '1.0×' : `${value}×`;
@@ -132,8 +138,8 @@ export struct PlayerControls {
             ForEach(this.speedOptions, (value: number) => {
               Button(speedLabel(value))
                 .fontSize(13)
-                .backgroundColor(Math.abs(this.currentSpeed - value) < 0.001 ? '#E08A2E' : '#33FFFFFF')
-                .fontColor(Math.abs(this.currentSpeed - value) < 0.001 ? '#1E222B' : Color.White)
+                .backgroundColor(Math.abs(this.currentSpeed - value) < 0.001 ? PLAYER_ACCENT : '#33FFFFFF')
+                .fontColor(Math.abs(this.currentSpeed - value) < 0.001 ? PLAYER_ON_ACCENT : Color.White)
                 .margin(4)
                 .onClick(() => {
                   this.showSpeedMenu = false;
@@ -196,9 +202,9 @@ export struct PlayerControls {
             () => this.onSeekBy(-this.seekStepMs))
           Button({ type: ButtonType.Circle }) {
             Image(this.playing ? $r('app.media.ic_pause') : $r('app.media.ic_play'))
-              .width(30).height(30).fillColor('#1E222B')
+              .width(30).height(30).fillColor(PLAYER_ON_ACCENT)
           }
-          .width(56).height(56).backgroundColor('#E08A2E')
+          .width(56).height(56).backgroundColor(PLAYER_ACCENT)
           .onClick(() => this.onTogglePlay())
           this.iconButton($r('app.media.ic_forward'), true, () => this.onSeekBy(this.seekStepMs),
             () => this.onSeekBy(this.seekStepMs))

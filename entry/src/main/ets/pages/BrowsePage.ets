@@ -732,7 +732,7 @@ export struct BrowsePage {
             Button(this.onlyPlayable ? '仅可播 ✓' : '仅可播')
               .fontSize(Type.Body).height(Control.Chip)
               .backgroundColor(this.colors().surfaceAlt)
-              .fontColor(this.onlyPlayable ? this.colors().accent : this.colors().textPrimary)
+              .fontColor(this.onlyPlayable ? this.colors().accentText : this.colors().textPrimary)
               .onClick(() => {
                 this.onlyPlayable = !this.onlyPlayable;
                 AppContext.settings.setBrowseOnlyPlayable(this.onlyPlayable);

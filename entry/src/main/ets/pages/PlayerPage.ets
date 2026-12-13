@@ -11,6 +11,7 @@ import { SmbClientFactory } from '../service/smb/SmbClientFactory';
 import { SmbCredential } from '../service/smb/SmbClient';
 import { PlayerControls } from '../components/PlayerControls';
 import { PlayerOsd } from '../components/PlayerOsd';
+import { AppTheme } from '../service/theme/AppTheme';
 import { SpeedDialog } from '../components/SpeedDialog';
 import { MediaInfoSheet } from '../components/MediaInfoSheet';
 import { ChapterSheet } from '../components/ChapterSheet';
@@ -1443,7 +1444,7 @@ export struct PlayerPage {
     const result = await this.getUIContext().getPromptAction().showDialog({
       title: '清空播放队列',
       message: '当前播放不受影响，队列中的其余条目将被移除。',
-      buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: '#E5675C' }]
+      buttons: [{ text: '取消', color: '#666666' }, { text: '清空', color: AppTheme.colors(true).danger }]
     });
     if (result.index !== 1) {
       return;
@@ -1701,7 +1702,7 @@ export struct PlayerPage {
                     Text(item.name).fontSize(13).fontColor(Color.White).maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                     if (index === AppContext.queue.currentIndex()) {
-                      Text('播放中').fontSize(10).fontColor('#E08A2E')
+                      Text('播放中').fontSize(10).fontColor(AppTheme.colors(true).accentText)
                     }
                     Button('↑').fontSize(10).height(22).backgroundColor('#33FFFFFF')
                       .enabled(index > 0)
@@ -1886,7 +1887,7 @@ export struct PlayerPage {
               value: this.captureProgress,
               total: Math.max(1, this.captureTotal),
               type: ProgressType.Linear
-            }).width(220).color('#E08A2E')
+            }).width(220).color(AppTheme.colors(true).accent)
             Button('取消').onClick(() => this.captureToken.cancel())
           }
           .padding(16)

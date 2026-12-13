@@ -144,7 +144,8 @@ export struct VideoCard {
             .borderRadius(12).position({ x: 6, y: 6 })
         }
         if (this.isNew) {
-          Text('NEW').fontSize(Type.Badge).fontColor('#1E222B').backgroundColor('#E08A2E')
+          Text('NEW').fontSize(Type.Badge).fontColor(AppTheme.colors(this.isDark).onAccent)
+            .backgroundColor(AppTheme.colors(this.isDark).accent)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(4)
             .position({ x: '78%', y: 6 })
         }

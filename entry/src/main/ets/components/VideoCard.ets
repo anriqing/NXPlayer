@@ -105,7 +105,15 @@ export struct VideoCard {
 
   build() {
     Column() {
-      Stack({ alignContent: Alignment.Center }) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        if (this.item.isDir) {
+          // Second sheet behind the cover: a folder is a container, not a file.
+          Row()
+            .width('100%').height('100%')
+            .borderRadius(10)
+            .backgroundColor(AppTheme.colors(this.isDark).surfaceAlt)
+        }
+        Stack({ alignContent: Alignment.Center }) {
         if (this.coverPath() !== '') {
           // Contain (not Cover): the cover is generated at the video's real
           // aspect ratio, so a vertical video is shown whole (pillarboxed)
@@ -154,10 +162,34 @@ export struct VideoCard {
             .backgroundColor('#66000000').padding({ left: 4, right: 4 }).borderRadius(2)
             .position({ x: 6, y: '75%' })
         }
+        if (this.item.isDir) {
+          // Slight scrim keeps the folder glyph legible over any frame without
+          // desaturating the cover the way a heavier overlay would.
+          Column()
+            .width('100%').height('100%')
+            .backgroundColor('#1A000000')
+            .hitTestBehavior(HitTestMode.None)
+          Column() {
+            Blank()
+            Row() {
+              Image($r('app.media.ic_folder')).width(12).height(12).fillColor(Color.White)
+            }
+            .width(20).height(20).borderRadius(6)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor('#B314171D')
+          }
+          .width('100%').height('100%').padding(6)
+          .alignItems(HorizontalAlign.Start)
+          .hitTestBehavior(HitTestMode.None)
+        }
+        }
+        .width(this.item.isDir ? 'calc(100% - 4vp)' : '100%')
+        .height(this.item.isDir ? 'calc(100% - 4vp)' : '100%')
+        // Dark backing so the pillarbox bars around a vertical cover read as
+        // intentional letterboxing rather than an empty/missing image.
+        .borderRadius(8).clip(true).backgroundColor('#111111')
       }
-      // Dark backing so the pillarbox bars around a vertical cover read as
-      // intentional letterboxing rather than an empty/missing image.
-      .width('100%').aspectRatio(16 / 9).borderRadius(8).clip(true).backgroundColor('#111111')
+      .width('100%').aspectRatio(16 / 9)
 
       Text(this.item.name).fontSize(13)
         .fontColor(AppTheme.colors(this.isDark).textPrimary)

@@ -64,18 +64,25 @@ export struct BrowseListRow {
       }
 
       if (this.item.isDir) {
-        if (this.coverUri !== '') {
-          Image(this.coverUri).width(40).height(40)
-            .objectFit(ImageFit.Cover).borderRadius(10).clip(true)
-        } else {
-          Row() {
-            Image($r('app.media.ic_folder')).width(20).height(20)
-              .fillColor(FolderTints.of(this.item.name, this.isDark).icon)
+        // Same stacked-sheet metaphor as the grid, scaled down to the row.
+        Stack({ alignContent: Alignment.TopStart }) {
+          Row()
+            .width(40).height(40).borderRadius(10)
+            .backgroundColor(this.colors().surfaceAlt)
+          if (this.coverUri !== '') {
+            Image(this.coverUri).width(37).height(37)
+              .objectFit(ImageFit.Cover).borderRadius(8).clip(true)
+          } else {
+            Row() {
+              Image($r('app.media.ic_folder')).width(18).height(18)
+                .fillColor(FolderTints.of(this.item.name, this.isDark).icon)
+            }
+            .width(37).height(37).borderRadius(8)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(FolderTints.of(this.item.name, this.isDark).bg)
           }
-          .width(40).height(40).borderRadius(10)
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor(FolderTints.of(this.item.name, this.isDark).bg)
         }
+        .width(40).height(40)
       } else {
         Row() {
           Image($r('app.media.ic_play')).width(18).height(18)

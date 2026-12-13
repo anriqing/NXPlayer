@@ -1628,65 +1628,71 @@ export struct PlayerPage {
           })
         }
         if (this.showMore) {
-          Column({ space: 12 }) {
-            Button('视频信息').width('100%').onClick(() => {
+          Stack({ alignContent: Alignment.TopEnd }) {
+            Column()
+              .width('100%').height('100%')
+              .backgroundColor('#66000000')
+              .onClick(() => this.showMore = false)
+            Scroll() {
+              Column({ space: 6 }) {
+            Button('视频信息').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.openInfo().catch((err: Error) => {
                 console.warn(`打开信息失败: ${err.message}`);
               });
             })
-            Button(this.isFavorite() ? '取消收藏' : '加入收藏').width('100%').onClick(() => {
+            Button(this.isFavorite() ? '取消收藏' : '加入收藏').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.toggleFavorite();
             })
-            Button('全局设置').width('100%').onClick(() => {
+            Button('全局设置').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.openGlobalSettings();
             })
-            Button('章节').width('100%').onClick(() => {
+            Button('章节').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.openChapters().catch((err: Error) => {
                 console.warn(`打开章节失败: ${err.message}`);
               });
             })
-            Button('跳转到时间').width('100%').onClick(() => {
+            Button('跳转到时间').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.timecodeVisible = true;
             })
-            Button(this.frameStepMode ? '退出逐帧' : '逐帧模式').width('100%').onClick(() => {
+            Button(this.frameStepMode ? '退出逐帧' : '逐帧模式').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.toggleFrameStep();
             })
-            Button('截图').width('100%').onClick(() => {
+            Button('截图').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.screenshot().catch((err: Error) => {
                 console.warn(`截图失败: ${err.message}`);
               });
             })
-            Button('生成 GIF（3 秒）').width('100%').onClick(() => {
+            Button('生成 GIF（3 秒）').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.makeGif().catch((err: Error) => {
                 console.warn(`生成 GIF 失败: ${err.message}`);
               });
             })
-            Button('用当前画面作封面').width('100%').onClick(() => {
+            Button('用当前画面作封面').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.setCoverFromCurrent().catch((err: Error) => {
                 console.warn(`设置封面失败: ${err.message}`);
               });
             })
-            Button('回到封面帧').width('100%').onClick(() => {
+            Button('回到封面帧').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.jumpToCover().catch((err: Error) => {
                 console.warn(`跳转封面帧失败: ${err.message}`);
               });
             })
-            Button('从头播放').width('100%').onClick(() => {
+            Button('从头播放').width('100%').height(36).fontSize(13).onClick(() => {
               this.showMore = false;
               this.restartFromBeginning();
             })
             if (AppContext.queue.hasNext()) {
-              Button('下一集').width('100%').onClick(() => {
+              Button('下一集').width('100%').height(36).fontSize(13).onClick(() => {
                 this.showMore = false;
                 this.playNext().catch((err: Error) => {
                   console.warn(`下一集失败: ${err.message}`);
@@ -1694,19 +1700,24 @@ export struct PlayerPage {
               })
             }
             if (AppContext.queue.list().length > 0) {
-              Button('播放队列').width('100%').onClick(() => {
+              Button('播放队列').width('100%').height(36).fontSize(13).onClick(() => {
                 this.showMore = false;
                 this.queueItems = AppContext.queue.list();
                 this.queueVisible = true;
               })
             }
-            Button('关闭').width('100%').onClick(() => this.showMore = false)
-          }
-          .width(220)
-          .padding(16)
-          .backgroundColor('#CC000000')
-          .borderRadius(12)
-          .position({ x: '52%', y: '12%' })
+            Button('关闭').width('100%').height(36).fontSize(13).onClick(() => this.showMore = false)
+              }
+              .width('100%')
+              .padding(12)
+            }
+            .width(this.windowWidth < 600 ? 200 : 250)
+            .constraintSize({ maxHeight: '80%' })
+            .margin({ top: 64, right: 10 })
+            .backgroundColor('#CC000000')
+            .borderRadius(12)
+            .scrollBar(BarState.Auto)
+          }.width('100%').height('100%')
         }
         if (this.queueVisible) {
           Column({ space: 8 }) {

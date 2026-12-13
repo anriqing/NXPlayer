@@ -1,4 +1,4 @@
-import { fileIo as fs } from '@kit.CoreFileKit';
+import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { Source, MediaItem } from '../../model/Types';
 import { MediaSource, PlaybackTarget, TargetKind } from './MediaSource';
 import { FileType } from '../../utils/FileType';
@@ -17,25 +17,28 @@ export class LocalSource implements MediaSource {
     this.source = source;
   }
 
-  private uriOf(path: string): string {
+  // The picker returns a file://docs/... URI, but fs APIs take a real path.
+  // Keep the URI on the source for permission checks, and convert only here.
+  private pathOf(path: string): string {
     const root = this.source.localRootUri;
     if (root === undefined) {
       throw new Error('Local source missing root uri');
     }
+    const rootPath = new fileUri.FileUri(root).path;
     if (path === '') {
-      return root;
+      return rootPath;
     }
-    return root.endsWith('/') ? `${root}${path}` : `${root}/${path}`;
+    return rootPath.endsWith('/') ? `${rootPath}${path}` : `${rootPath}/${path}`;
   }
 
   async list(path: string): Promise<MediaItem[]> {
-    const dirUri = this.uriOf(path);
+    const dirUri = this.pathOf(path);
     // Omit ListFileOptions: recursion defaults to false, which is the behavior
     // we need and is guaranteed stable across API levels.
     const names = fs.listFileSync(dirUri);
     const items: MediaItem[] = [];
     for (const name of names) {
-      const childUri = this.uriOf(path === '' ? name : `${path}/${name}`);
+      const childUri = this.pathOf(path === '' ? name : `${path}/${name}`);
       try {
         const st = fs.statSync(childUri);
         const isDir = st.isDirectory();
@@ -69,7 +72,7 @@ export class LocalSource implements MediaSource {
   }
 
   async stat(path: string): Promise<MediaItem> {
-    const uri = this.uriOf(path);
+    const uri = this.pathOf(path);
     const st = fs.statSync(uri);
     const name = path.substring(path.lastIndexOf('/') + 1);
     return {
@@ -88,7 +91,7 @@ export class LocalSource implements MediaSource {
   }
 
   async remove(path: string): Promise<void> {
-    fs.unlinkSync(this.uriOf(path));
+    fs.unlinkSync(this.pathOf(path));
   }
 
   async rename(path: string, newName: string): Promise<void> {
@@ -100,11 +103,11 @@ export class LocalSource implements MediaSource {
     const slash = path.lastIndexOf('/');
     const parent = slash >= 0 ? path.substring(0, slash) : '';
     const newPath = parent === '' ? name : `${parent}/${name}`;
-    fs.renameSync(this.uriOf(path), this.uriOf(newPath));
+    fs.renameSync(this.pathOf(path), this.pathOf(newPath));
   }
 
   async openForPlayback(path: string): Promise<PlaybackTarget> {
-    const fd = fs.openSync(this.uriOf(path), fs.OpenMode.READ_ONLY).fd;
+    const fd = fs.openSync(this.pathOf(path), fs.OpenMode.READ_ONLY).fd;
     this.openFds.set(path, fd);
     return {
       kind: TargetKind.FD,
@@ -129,7 +132,7 @@ export class LocalSource implements MediaSource {
   // Each call gets a unique token so two concurrent frame streams for the same
   // path release independently.
   async openForFrame(path: string): Promise<PlaybackTarget> {
-    const fd = fs.openSync(this.uriOf(path), fs.OpenMode.READ_ONLY).fd;
+    const fd = fs.openSync(this.pathOf(path), fs.OpenMode.READ_ONLY).fd;
     const token = String(++this.frameSeq);
     this.frameFds.set(token, fd);
     return {
@@ -154,7 +157,7 @@ export class LocalSource implements MediaSource {
   // Independent short read for header probing. Uses its own fd so it can never
   // disturb a playback or frame stream already open on the same file.
   async readRange(path: string, offset: number, length: number): Promise<ArrayBuffer> {
-    const uri = this.uriOf(path);
+    const uri = this.pathOf(path);
     const st = fs.statSync(uri);
     const size = Math.max(0, Math.min(length, st.size - offset));
     if (size <= 0) {

@@ -1,4 +1,4 @@
-import { picker, fileShare } from '@kit.CoreFileKit';
+import { picker, fileShare, fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { SmbServer } from '../model/Types';
 import { MdnsDiscovery, DiscoveredServer } from '../service/smb/MdnsDiscovery';
@@ -40,21 +40,62 @@ export struct SourceEditDialog {
   }
 
   private async pickFolder(): Promise<void> {
+    this.errorText = '';
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const options = new picker.DocumentSelectOptions();
     options.maxSelectNumber = 1;
     options.selectMode = picker.DocumentSelectMode.FOLDER;
-    const uris = await new picker.DocumentViewPicker(context).select(options);
+    let uris: string[] = [];
+    try {
+      uris = await new picker.DocumentViewPicker(context).select(options);
+    } catch (e) {
+      this.errorText = `无法打开文件夹选择器：${(e as Error).message}`;
+      return;
+    }
     if (uris.length === 0) {
       return;
     }
-    const mode = fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE |
-      fileShare.OperationMode.CREATE_MODE | fileShare.OperationMode.DELETE_MODE |
-      fileShare.OperationMode.RENAME_MODE;
-    await fileShare.persistPermission([{ uri: uris[0], operationMode: mode }]);
-    await this.onSave(this.label === '' ? '本地目录' : this.label, uris[0], undefined,
-      '', '', [], '');
-    this.show = false;
+    const uri = uris[0];
+    try {
+      const st = fs.statSync(uri);
+      if (!st.isDirectory()) {
+        this.errorText = '请选择文件夹，而不是单个文件';
+        return;
+      }
+    } catch (e) {
+      // The picker may return a URI that fs cannot stat before permission is
+      // persisted; continue and let the save step report a real failure.
+    }
+    // Read/write is the minimum needed to browse and play. Write-delete-rename
+    // modes are an optional upgrade: some ROMs reject the combined mask.
+    const readWrite = fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE;
+    try {
+      await fileShare.persistPermission([{ uri: uri, operationMode: readWrite }]);
+    } catch (e) {
+      try {
+        await fileShare.persistPermission([{ uri: uri, operationMode: fileShare.OperationMode.READ_MODE }]);
+      } catch (readErr) {
+        this.errorText = `无法获得文件夹访问权限：${(readErr as Error).message}`;
+        return;
+      }
+    }
+    try {
+      await fileShare.persistPermission([{
+        uri: uri,
+        operationMode: readWrite | fileShare.OperationMode.CREATE_MODE |
+          fileShare.OperationMode.DELETE_MODE | fileShare.OperationMode.RENAME_MODE
+      }]);
+    } catch (e) {
+      // Browsing/playback still work with read/write; file management will
+      // report that the folder needs re-authorization.
+    }
+    try {
+      await this.onSave(this.label === '' ? '本地目录' : this.label, uri, undefined,
+        '', '', [], '');
+      this.show = false;
+    } catch (e) {
+      this.errorText = `保存本地来源失败：${(e as Error).message}`;
+    }
   }
 
   private async scanLan(): Promise<void> {
@@ -168,7 +209,9 @@ export struct SourceEditDialog {
             .onChange((v: string) => this.label = v)
           if (this.mode === 'local') {
             Button('选择文件夹').onClick(() => {
-              this.pickFolder();
+              this.pickFolder().catch((err: Error) => {
+                this.errorText = `选择文件夹失败：${err.message}`;
+              });
             })
           } else {
             TextInput({ placeholder: '主机或 IP', text: this.host })

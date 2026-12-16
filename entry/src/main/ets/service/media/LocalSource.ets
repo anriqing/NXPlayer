@@ -3,6 +3,7 @@ import { Source, MediaItem } from '../../model/Types';
 import { MediaSource, PlaybackTarget, TargetKind } from './MediaSource';
 import { FileType } from '../../utils/FileType';
 import { naturalCompare } from '../../utils/NaturalCompare';
+import { isSubtitleFile } from '../../utils/SubtitleMatch';
 
 export class LocalSource implements MediaSource {
   private source: Source;
@@ -65,6 +66,28 @@ export class LocalSource implements MediaSource {
       return naturalCompare(a.name, b.name);
     });
     return items;
+  }
+
+  async listSubtitleFiles(dirPath: string): Promise<string[]> {
+    const dirUri = this.pathOf(dirPath);
+    const names = fs.listFileSync(dirUri);
+    const result: string[] = [];
+    for (const name of names) {
+      if (!isSubtitleFile(name)) {
+        continue;
+      }
+      const childPath = dirPath === '' ? name : `${dirPath}/${name}`;
+      try {
+        const st = fs.statSync(this.pathOf(childPath));
+        if (!st.isDirectory()) {
+          result.push(name);
+        }
+      } catch (e) {
+        continue;
+      }
+    }
+    result.sort((a: string, b: string): number => naturalCompare(a, b));
+    return result;
   }
 
   sourceKind(): 'local' {

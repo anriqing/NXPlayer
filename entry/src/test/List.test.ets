@@ -36,6 +36,11 @@ import timecodeTest from './Timecode.test';
 import capturePlanTest from './CapturePlan.test';
 import volumeMappingTest from './VolumeMapping.test';
 import tapZoneTest from './TapZone.test';
+import subtitleParserTest from './SubtitleParser.test';
+import subtitleMatchTest from './SubtitleMatch.test';
+import trackMapperTest from './TrackMapper.test';
+import subtitleDecisionTest from './SubtitleDecision.test';
+import subtitleLayoutTest from './SubtitleLayout.test';
 
 export default function testsuite() {
   smokeTest();
@@ -74,6 +79,11 @@ export default function testsuite() {
   capturePlanTest();
   volumeMappingTest();
   tapZoneTest();
+  subtitleParserTest();
+  subtitleMatchTest();
+  trackMapperTest();
+  subtitleDecisionTest();
+  subtitleLayoutTest();
   thumbPolicyTest();
   mediaSourceKindTest();
 }

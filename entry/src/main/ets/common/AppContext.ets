@@ -25,6 +25,7 @@ import { CaptureService } from '../service/media/CaptureService';
 import { LibraryMutations } from '../service/library/LibraryMutations';
 import { CompatService } from '../service/compat/CompatService';
 import { SearchService } from '../service/library/SearchService';
+import { SubtitlePrefsStore } from '../service/subtitle/SubtitlePrefsStore';
 import { Paths } from './Constants';
 
 // Process-wide service locator. EntryAbility.onCreate calls init() before any
@@ -56,6 +57,7 @@ export class AppContext {
   static meta: MediaMetaStore = new MediaMetaStore('');
   static favorites: FavoritesStore = new FavoritesStore('');
   static playbackPrefs: PlaybackPrefsStore = new PlaybackPrefsStore('');
+  static subtitlePrefs: SubtitlePrefsStore = new SubtitlePrefsStore('');
   static scan: ScanCoordinator = new ScanCoordinator(new SourceStore(''), new CredentialStore(),
     new RecentIndexStore(''), new LocalHttpServer());
   static mutations: LibraryMutations = new LibraryMutations();
@@ -102,6 +104,8 @@ export class AppContext {
     AppContext.favorites.load();
     AppContext.playbackPrefs = new PlaybackPrefsStore(`${files}/playback-prefs.json`);
     AppContext.playbackPrefs.load();
+    AppContext.subtitlePrefs = new SubtitlePrefsStore(`${files}/subtitle-prefs.json`);
+    AppContext.subtitlePrefs.load();
     AppContext.queueStore = new QueueStore(`${files}/queue.json`);
     const savedQueue = AppContext.queueStore.load();
     const validItems = savedQueue.items.filter((item) =>

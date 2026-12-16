@@ -3,6 +3,10 @@ import { AtomicJsonFile } from '../../utils/AtomicJsonFile';
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type PlayerOrientation = 'auto' | 'landscape' | 'portrait';
 export type BrowseSort = 'name' | 'mtime' | 'size';
+export type SubtitleFontScale = 'small' | 'medium' | 'large' | 'xlarge';
+export type SubtitleColor = 'white' | 'yellow';
+export type SubtitleBackground = 'none' | 'translucent' | 'black';
+export type SubtitleBottomGap = 'low' | 'medium' | 'high';
 
 export interface AppSettingsData {
   coverFrameSeconds: number;
@@ -17,6 +21,13 @@ export interface AppSettingsData {
   autoPlayNext: boolean;
   autoHideControlsMs: number;
   playerOrientation: PlayerOrientation;
+  subtitleFontScale: SubtitleFontScale;
+  subtitleColor: SubtitleColor;
+  subtitleOutline: boolean;
+  subtitleBackground: SubtitleBackground;
+  subtitleBottomGap: SubtitleBottomGap;
+  autoLoadSubtitle: boolean;
+  gestureGuideSeen: boolean;
 }
 
 export interface AppSettingsInput {
@@ -32,6 +43,13 @@ export interface AppSettingsInput {
   autoPlayNext?: boolean;
   autoHideControlsMs?: number;
   playerOrientation?: string;
+  subtitleFontScale?: string;
+  subtitleColor?: string;
+  subtitleOutline?: boolean;
+  subtitleBackground?: string;
+  subtitleBottomGap?: string;
+  autoLoadSubtitle?: boolean;
+  gestureGuideSeen?: boolean;
 }
 
 // User-tunable, app-wide settings persisted to files/settings.json. Missing
@@ -73,7 +91,14 @@ export class AppSettings {
       autoPlayNext: input.autoPlayNext === undefined ? true : input.autoPlayNext,
       autoHideControlsMs: AppSettings.pickNumber(input.autoHideControlsMs,
         AppSettings.AUTO_HIDE_OPTIONS, 3000),
-      playerOrientation: AppSettings.pickOrientation(input.playerOrientation)
+      playerOrientation: AppSettings.pickOrientation(input.playerOrientation),
+      subtitleFontScale: AppSettings.pickSubtitleFontScale(input.subtitleFontScale),
+      subtitleColor: AppSettings.pickSubtitleColor(input.subtitleColor),
+      subtitleOutline: input.subtitleOutline === undefined ? true : input.subtitleOutline,
+      subtitleBackground: AppSettings.pickSubtitleBackground(input.subtitleBackground),
+      subtitleBottomGap: AppSettings.pickSubtitleBottomGap(input.subtitleBottomGap),
+      autoLoadSubtitle: input.autoLoadSubtitle === undefined ? true : input.autoLoadSubtitle,
+      gestureGuideSeen: input.gestureGuideSeen === true
     };
   }
 
@@ -96,6 +121,22 @@ export class AppSettings {
 
   private static pickOrientation(value: string | undefined): PlayerOrientation {
     return value === 'landscape' || value === 'portrait' ? value : 'auto';
+  }
+
+  private static pickSubtitleFontScale(value: string | undefined): SubtitleFontScale {
+    return value === 'small' || value === 'large' || value === 'xlarge' ? value : 'medium';
+  }
+
+  private static pickSubtitleColor(value: string | undefined): SubtitleColor {
+    return value === 'yellow' ? 'yellow' : 'white';
+  }
+
+  private static pickSubtitleBackground(value: string | undefined): SubtitleBackground {
+    return value === 'none' || value === 'black' ? value : 'translucent';
+  }
+
+  private static pickSubtitleBottomGap(value: string | undefined): SubtitleBottomGap {
+    return value === 'low' || value === 'high' ? value : 'medium';
   }
 
   private static pickNumber(value: number | undefined, options: number[], fallback: number): number {
@@ -227,5 +268,61 @@ export class AppSettings {
 
   setPlayerOrientation(orientation: PlayerOrientation): void {
     this.data.playerOrientation = orientation;
+  }
+
+  getSubtitleFontScale(): SubtitleFontScale {
+    return this.data.subtitleFontScale;
+  }
+
+  setSubtitleFontScale(v: SubtitleFontScale): void {
+    this.data.subtitleFontScale = AppSettings.pickSubtitleFontScale(v);
+  }
+
+  getSubtitleColor(): SubtitleColor {
+    return this.data.subtitleColor;
+  }
+
+  setSubtitleColor(v: SubtitleColor): void {
+    this.data.subtitleColor = AppSettings.pickSubtitleColor(v);
+  }
+
+  getSubtitleOutline(): boolean {
+    return this.data.subtitleOutline;
+  }
+
+  setSubtitleOutline(v: boolean): void {
+    this.data.subtitleOutline = v;
+  }
+
+  getSubtitleBackground(): SubtitleBackground {
+    return this.data.subtitleBackground;
+  }
+
+  setSubtitleBackground(v: SubtitleBackground): void {
+    this.data.subtitleBackground = AppSettings.pickSubtitleBackground(v);
+  }
+
+  getSubtitleBottomGap(): SubtitleBottomGap {
+    return this.data.subtitleBottomGap;
+  }
+
+  setSubtitleBottomGap(v: SubtitleBottomGap): void {
+    this.data.subtitleBottomGap = AppSettings.pickSubtitleBottomGap(v);
+  }
+
+  getAutoLoadSubtitle(): boolean {
+    return this.data.autoLoadSubtitle;
+  }
+
+  setAutoLoadSubtitle(v: boolean): void {
+    this.data.autoLoadSubtitle = v;
+  }
+
+  getGestureGuideSeen(): boolean {
+    return this.data.gestureGuideSeen;
+  }
+
+  setGestureGuideSeen(v: boolean): void {
+    this.data.gestureGuideSeen = v;
   }
 }

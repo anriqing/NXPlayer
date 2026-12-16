@@ -32,6 +32,9 @@ export struct PlayerControls {
   @Prop previewIntervalMs: number = 0;
   @Prop previewCount: number = 0;
   @Prop scaleLabel: string = '自适应';
+  @Prop subtitleLabel: string = '关';
+  @Prop audioLabel: string = '';
+  @Prop hasAudioTracks: boolean = false;
   @State scrubbing: boolean = false;
   onBack: () => void = () => {};
   onTogglePlay: () => void = () => {};
@@ -49,6 +52,8 @@ export struct PlayerControls {
   onPrev: () => void = () => {};
   onNext: () => void = () => {};
   onBackgroundTap: () => void = () => {};
+  onSubtitle: () => void = () => {};
+  onAudioTrack: () => void = () => {};
 
   private previewRatio(): number {
     if (this.durationMs <= 0) {
@@ -221,24 +226,46 @@ export struct PlayerControls {
           this.iconButton($r('app.media.ic_next'), this.hasNext, () => this.onNext())
         }.width('100%').justifyContent(FlexAlign.Center).padding(12)
 
-        Row({ space: 10 }) {
-          Button(`倍速 ${speedLabel(this.currentSpeed)}`)
-            .fontSize(12)
-            .backgroundColor('#33FFFFFF')
-            .onClick(() => this.onMenuOpenChange(true))
-            .bindMenu(this.speedMenu(), this.menuOptions())
-          Button(`比例 ${this.scaleLabel}`)
-            .fontSize(12)
-            .backgroundColor('#33FFFFFF')
-            .onClick(() => this.onMenuOpenChange(true))
-            .bindMenu(this.scaleMenu(), this.menuOptions())
-          Button(`方向 ${this.orientationLabel}`)
-            .fontSize(12)
-            .backgroundColor('#33FFFFFF')
-            .onClick(() => this.onMenuOpenChange(true))
-            .bindMenu(this.orientationMenu(), this.menuOptions())
-          Blank()
-          Text(`${Math.round(this.seekStepMs / 1000)} 秒`).fontSize(11).fontColor('#CCFFFFFF')
+        Column() {
+          Scroll() {
+            Row({ space: 10 }) {
+              Button(`字幕 ${this.subtitleLabel}`)
+                .fontSize(12)
+                .backgroundColor('#33FFFFFF')
+                .fontColor(Color.White)
+                .onClick(() => this.onSubtitle())
+              if (this.hasAudioTracks) {
+                Button(`音轨 ${this.audioLabel}`)
+                  .fontSize(12)
+                  .backgroundColor('#33FFFFFF')
+                  .fontColor(Color.White)
+                  .onClick(() => this.onAudioTrack())
+              }
+              Button(`倍速 ${speedLabel(this.currentSpeed)}`)
+                .fontSize(12)
+                .backgroundColor('#33FFFFFF')
+                .fontColor(Color.White)
+                .onClick(() => this.onMenuOpenChange(true))
+                .bindMenu(this.speedMenu(), this.menuOptions())
+              Button(`比例 ${this.scaleLabel}`)
+                .fontSize(12)
+                .backgroundColor('#33FFFFFF')
+                .fontColor(Color.White)
+                .onClick(() => this.onMenuOpenChange(true))
+                .bindMenu(this.scaleMenu(), this.menuOptions())
+              Button(`方向 ${this.orientationLabel}`)
+                .fontSize(12)
+                .backgroundColor('#33FFFFFF')
+                .fontColor(Color.White)
+                .onClick(() => this.onMenuOpenChange(true))
+                .bindMenu(this.orientationMenu(), this.menuOptions())
+            }
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .align(Alignment.Start)
+          .width('100%')
+          .height(44)
         }.width('100%').padding({ left: 16, right: 16, bottom: 12 })
       }
     }

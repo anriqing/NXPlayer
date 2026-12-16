@@ -5,6 +5,7 @@ import { LocalHttpServer } from '../http/LocalHttpServer';
 import { RangeReader } from '../http/ReadAheadCache';
 import { FileType } from '../../utils/FileType';
 import { naturalCompare } from '../../utils/NaturalCompare';
+import { isSubtitleFile } from '../../utils/SubtitleMatch';
 
 class SmbReader implements RangeReader {
   private client: SmbClient;
@@ -63,6 +64,18 @@ export class SmbSource implements MediaSource {
       return naturalCompare(a.name, b.name);
     });
     return items;
+  }
+
+  async listSubtitleFiles(dirPath: string): Promise<string[]> {
+    const entries = await this.client.list(dirPath);
+    const result: string[] = [];
+    for (const entry of entries) {
+      if (!entry.isDir && isSubtitleFile(entry.name)) {
+        result.push(entry.name);
+      }
+    }
+    result.sort((a: string, b: string): number => naturalCompare(a, b));
+    return result;
   }
 
   sourceKind(): 'smb' {

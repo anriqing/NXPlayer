@@ -1,5 +1,8 @@
 import { AppContext } from '../common/AppContext';
-import { AppSettings, PlayerOrientation, ThemeMode } from '../service/library/AppSettings';
+import {
+  AppSettings, PlayerOrientation, SubtitleBackground, SubtitleBottomGap, SubtitleColor, SubtitleFontScale,
+  ThemeMode
+} from '../service/library/AppSettings';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
 import { Type, Control } from '../common/Typography';
 import { ThemeService } from '../service/theme/ThemeService';
@@ -9,6 +12,14 @@ const SEEK_STEP_LABELS: string[] = ['5 秒', '10 秒', '15 秒', '30 秒'];
 const AUTO_HIDE_LABELS: string[] = ['2 秒', '4 秒', '6 秒', '8 秒'];
 const SPEED_LABELS: string[] = ['0.5×', '0.75×', '1.0×', '1.25×', '1.5×', '2.0×', '3.0×', '4.0×'];
 const SPEEDS: number[] = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const SUBTITLE_SCALE_LABELS: string[] = ['小', '中', '大', '特大'];
+const SUBTITLE_SCALE_VALUES: SubtitleFontScale[] = ['small', 'medium', 'large', 'xlarge'];
+const SUBTITLE_COLOR_LABELS: string[] = ['白色', '黄色'];
+const SUBTITLE_COLOR_VALUES: SubtitleColor[] = ['white', 'yellow'];
+const SUBTITLE_BG_LABELS: string[] = ['无', '半透明', '黑色'];
+const SUBTITLE_BG_VALUES: SubtitleBackground[] = ['none', 'translucent', 'black'];
+const SUBTITLE_GAP_LABELS: string[] = ['标准', '较高', '高'];
+const SUBTITLE_GAP_VALUES: SubtitleBottomGap[] = ['low', 'medium', 'high'];
 
 @Component
 export struct GlobalSettingsPage {
@@ -24,6 +35,12 @@ export struct GlobalSettingsPage {
   @State autoPlayNext: boolean = true;
   @State autoHideControlsMs: number = 3000;
   @State playerOrientation: PlayerOrientation = 'auto';
+  @State autoLoadSubtitle: boolean = true;
+  @State subtitleFontScale: SubtitleFontScale = 'medium';
+  @State subtitleColor: SubtitleColor = 'white';
+  @State subtitleOutline: boolean = true;
+  @State subtitleBackground: SubtitleBackground = 'translucent';
+  @State subtitleBottomGap: SubtitleBottomGap = 'medium';
   @State version: string = '1.0.0';
 
   async aboutToAppear(): Promise<void> {
@@ -36,6 +53,12 @@ export struct GlobalSettingsPage {
     this.autoPlayNext = AppContext.settings.getAutoPlayNext();
     this.autoHideControlsMs = AppContext.settings.getAutoHideControlsMs();
     this.playerOrientation = AppContext.settings.getPlayerOrientation();
+    this.autoLoadSubtitle = AppContext.settings.getAutoLoadSubtitle();
+    this.subtitleFontScale = AppContext.settings.getSubtitleFontScale();
+    this.subtitleColor = AppContext.settings.getSubtitleColor();
+    this.subtitleOutline = AppContext.settings.getSubtitleOutline();
+    this.subtitleBackground = AppContext.settings.getSubtitleBackground();
+    this.subtitleBottomGap = AppContext.settings.getSubtitleBottomGap();
     this.cacheSize = await AppContext.thumb.cacheSize() + await AppContext.preview.cacheSize();
   }
 
@@ -47,10 +70,15 @@ export struct GlobalSettingsPage {
     this.themeMode = mode;
     AppContext.settings.setThemeMode(mode);
     AppContext.settings.save();
+    this.emitSettingsRevision();
     const ctx = AppContext.ctx;
     if (ctx !== undefined) {
       ThemeService.apply(ctx, mode, ThemeService.systemDark(ctx));
     }
+  }
+
+  private emitSettingsRevision(): void {
+    AppStorage.setOrCreate('settingsRevision', Date.now());
   }
 
   private savePlayback(): void {
@@ -62,6 +90,25 @@ export struct GlobalSettingsPage {
     AppContext.settings.setAutoHideControlsMs(this.autoHideControlsMs);
     AppContext.settings.setPlayerOrientation(this.playerOrientation);
     AppContext.settings.save();
+    this.emitSettingsRevision();
+  }
+
+  private saveSubtitle(): void {
+    AppContext.settings.setAutoLoadSubtitle(this.autoLoadSubtitle);
+    AppContext.settings.setSubtitleFontScale(this.subtitleFontScale);
+    AppContext.settings.setSubtitleColor(this.subtitleColor);
+    AppContext.settings.setSubtitleOutline(this.subtitleOutline);
+    AppContext.settings.setSubtitleBackground(this.subtitleBackground);
+    AppContext.settings.setSubtitleBottomGap(this.subtitleBottomGap);
+    AppContext.settings.save();
+    this.emitSettingsRevision();
+  }
+
+  private resetGestureGuide(): void {
+    AppContext.settings.setGestureGuideSeen(false);
+    AppContext.settings.save();
+    this.emitSettingsRevision();
+    this.getUIContext().getPromptAction().showToast({ message: '下次进入播放页将显示手势引导' });
   }
 
   private clearCache(): void {
@@ -83,6 +130,7 @@ export struct GlobalSettingsPage {
     }
     AppContext.settings.setCoverFrameSeconds(n);
     AppContext.settings.save();
+    this.emitSettingsRevision();
     AppContext.thumb.setDefaultFrameSeconds(n);
     this.coverSecondsText = `${n}`;
     AppContext.thumb.cleanup(0).then(async () => {
@@ -218,6 +266,97 @@ export struct GlobalSettingsPage {
                   this.playerOrientation = index === 1 ? 'landscape' : index === 2 ? 'portrait' : 'auto';
                   this.savePlayback();
                 })
+            }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 10 })
+
+            Divider().color(this.colors().divider)
+
+            this.sectionTitle('字幕')
+            Row({ space: 12 }) {
+              Text('自动加载同名字幕').fontSize(15).fontColor(this.colors().textPrimary).layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.autoLoadSubtitle })
+                .onChange((value: boolean) => {
+                  this.autoLoadSubtitle = value;
+                  this.saveSubtitle();
+                })
+            }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 6 })
+
+            Row({ space: 8 }) {
+              Text('字幕字号').fontSize(15).fontColor(this.colors().textPrimary).layoutWeight(1)
+              Select(SUBTITLE_SCALE_LABELS.map((v: string) => {
+                const option: SelectOption = { value: v };
+                return option;
+              }))
+                .selected(SUBTITLE_SCALE_VALUES.indexOf(this.subtitleFontScale))
+                .value(SUBTITLE_SCALE_LABELS[SUBTITLE_SCALE_VALUES.indexOf(this.subtitleFontScale)])
+                .onSelect((index: number) => {
+                  this.subtitleFontScale = SUBTITLE_SCALE_VALUES[index];
+                  this.saveSubtitle();
+                })
+            }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 6 })
+
+            Row({ space: 8 }) {
+              Text('字幕颜色').fontSize(15).fontColor(this.colors().textPrimary).layoutWeight(1)
+              Select(SUBTITLE_COLOR_LABELS.map((v: string) => {
+                const option: SelectOption = { value: v };
+                return option;
+              }))
+                .selected(SUBTITLE_COLOR_VALUES.indexOf(this.subtitleColor))
+                .value(SUBTITLE_COLOR_LABELS[SUBTITLE_COLOR_VALUES.indexOf(this.subtitleColor)])
+                .onSelect((index: number) => {
+                  this.subtitleColor = SUBTITLE_COLOR_VALUES[index];
+                  this.saveSubtitle();
+                })
+            }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 6 })
+
+            Row({ space: 12 }) {
+              Text('字幕描边').fontSize(15).fontColor(this.colors().textPrimary).layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.subtitleOutline })
+                .onChange((value: boolean) => {
+                  this.subtitleOutline = value;
+                  this.saveSubtitle();
+                })
+            }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 6 })
+
+            Row({ space: 8 }) {
+              Text('字幕背景').fontSize(15).fontColor(this.colors().textPrimary).layoutWeight(1)
+              Select(SUBTITLE_BG_LABELS.map((v: string) => {
+                const option: SelectOption = { value: v };
+                return option;
+              }))
+                .selected(SUBTITLE_BG_VALUES.indexOf(this.subtitleBackground))
+                .value(SUBTITLE_BG_LABELS[SUBTITLE_BG_VALUES.indexOf(this.subtitleBackground)])
+                .onSelect((index: number) => {
+                  this.subtitleBackground = SUBTITLE_BG_VALUES[index];
+                  this.saveSubtitle();
+                })
+            }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 6 })
+
+            Row({ space: 8 }) {
+              Text('字幕底部边距').fontSize(15).fontColor(this.colors().textPrimary).layoutWeight(1)
+              Select(SUBTITLE_GAP_LABELS.map((v: string) => {
+                const option: SelectOption = { value: v };
+                return option;
+              }))
+                .selected(SUBTITLE_GAP_VALUES.indexOf(this.subtitleBottomGap))
+                .value(SUBTITLE_GAP_LABELS[SUBTITLE_GAP_VALUES.indexOf(this.subtitleBottomGap)])
+                .onSelect((index: number) => {
+                  this.subtitleBottomGap = SUBTITLE_GAP_VALUES[index];
+                  this.saveSubtitle();
+                })
+            }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 6 })
+
+            Text('内封字幕显示效果以系统为准').fontSize(Type.Meta)
+              .fontColor(this.colors().textSecondary)
+              .width('100%').padding({ left: 16, right: 16, top: 2, bottom: 10 })
+
+            Divider().color(this.colors().divider)
+
+            this.sectionTitle('引导')
+            Row({ space: 12 }) {
+              Text('手势引导').fontSize(15).fontColor(this.colors().textPrimary).layoutWeight(1)
+              Button('重看').fontSize(Type.Body).height(Control.Chip)
+                .backgroundColor(this.colors().surfaceAlt).fontColor(this.colors().textPrimary)
+                .onClick(() => this.resetGestureGuide())
             }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 10 })
 
             Divider().color(this.colors().divider)

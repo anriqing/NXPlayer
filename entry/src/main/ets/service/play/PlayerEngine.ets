@@ -1,6 +1,17 @@
 import { media } from '@kit.MediaKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { PlaybackTarget, TargetKind } from '../media/MediaSource';
+import { mapTracks, MediaTracks, TrackDescription } from './TrackMapper';
+
+// ArkTS rejects object-literal types in aliases, so the payload gets its own
+// interface; it mirrors media.SubtitleInfo structurally.
+export interface SubtitleUpdateInfo {
+  startTime?: number;
+  duration?: number;
+  text?: string;
+}
+
+export type SubtitleUpdateListener = (info: SubtitleUpdateInfo) => void;
 
 // Thin wrapper around AVPlayer that owns a single playback session: surface
 // attachment, URL selection (fd:// vs http), state-driven prepare/play and the
@@ -21,6 +32,7 @@ export class PlayerEngine {
   // handler and attachSurface may race to start preparation, so this flag
   // makes whichever path arrives first the winner.
   private preparedRequested: boolean = false;
+  private subtitleListener: SubtitleUpdateListener | undefined = undefined;
 
   attachSurface(surfaceId: string): void {
     this.surfaceId = surfaceId;
@@ -103,7 +115,99 @@ export class PlayerEngine {
     } catch (e) {
       console.warn(`注册画面尺寸事件失败: ${(e as Error).message}`);
     }
+    if (this.subtitleListener !== undefined) {
+      this.bindSubtitleListener(player, this.subtitleListener);
+    }
     player.url = target.kind === TargetKind.HTTP ? target.url : `fd://${target.fd}`;
+  }
+
+  private isTrackState(state: string): boolean {
+    return state === 'prepared' || state === 'playing' || state === 'paused';
+  }
+
+  async getTracks(): Promise<MediaTracks> {
+    const empty: MediaTracks = { audio: [], subtitles: [] };
+    const player = this.player;
+    if (player === undefined || !this.isTrackState(player.state)) {
+      return empty;
+    }
+    try {
+      const descriptions = await player.getTrackDescription();
+      let selected: number[] = [];
+      try {
+        selected = await player.getSelectedTracks();
+      } catch (e) {
+        console.warn(`getSelectedTracks 失败: ${(e as Error).message}`);
+      }
+      return mapTracks(descriptions as TrackDescription[], selected);
+    } catch (e) {
+      console.warn(`getTrackDescription 失败: ${(e as Error).message}`);
+      return empty;
+    }
+  }
+
+  async selectTrack(index: number): Promise<boolean> {
+    const player = this.player;
+    if (player === undefined || !this.isTrackState(player.state)) {
+      return false;
+    }
+    try {
+      await player.selectTrack(index);
+      return true;
+    } catch (e) {
+      console.warn(`selectTrack(${index}) 失败: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
+  async deselectTrack(index: number): Promise<boolean> {
+    const player = this.player;
+    if (player === undefined || !this.isTrackState(player.state)) {
+      return false;
+    }
+    try {
+      await player.deselectTrack(index);
+      return true;
+    } catch (e) {
+      console.warn(`deselectTrack(${index}) 失败: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
+  private bindSubtitleListener(player: media.AVPlayer, cb: SubtitleUpdateListener): void {
+    try {
+      player.on('subtitleUpdate', (info: media.SubtitleInfo) => {
+        const payload: SubtitleUpdateInfo = {
+          startTime: info.startTime,
+          duration: info.duration,
+          text: info.text
+        };
+        cb(payload);
+      });
+    } catch (e) {
+      console.warn(`注册字幕事件失败: ${(e as Error).message}`);
+    }
+  }
+
+  onSubtitleUpdate(cb: SubtitleUpdateListener): void {
+    this.subtitleListener = cb;
+    const player = this.player;
+    if (player !== undefined) {
+      this.bindSubtitleListener(player, cb);
+    }
+  }
+
+  offSubtitleUpdate(): void {
+    this.subtitleListener = undefined;
+    const player = this.player;
+    if (player === undefined) {
+      return;
+    }
+    try {
+      player.off('subtitleUpdate');
+    } catch (e) {
+      console.warn(`注销字幕事件失败: ${(e as Error).message}`);
+    }
   }
 
   play(): void {
@@ -241,6 +345,7 @@ export class PlayerEngine {
   async release(): Promise<void> {
     if (this.player !== undefined) {
       const p = this.player;
+      this.offSubtitleUpdate();
       this.player = undefined;
       await p.release();
     }

@@ -33,6 +33,8 @@ export class Limits {
   static readonly READ_AHEAD_WINDOW: number = 8 * 1024 * 1024;
   static readonly MAX_ACTIVE_STREAMS: number = 2;
   static readonly INDEX_DEBOUNCE_MS: number = 2000;
+  static readonly SUBTITLE_MAX_BYTES: number = 2 * 1024 * 1024;
+  static readonly SUBTITLE_PREFS_MAX_ENTRIES: number = 1000;
 }
 
 export class Paths {

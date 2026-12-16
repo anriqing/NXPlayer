@@ -16,6 +16,7 @@ export interface PlaybackTarget {
 
 export interface MediaSource {
   list(path: string): Promise<MediaItem[]>;
+  listSubtitleFiles(dirPath: string): Promise<string[]>;
   stat(path: string): Promise<MediaItem>;
   sourceKind(): 'local' | 'smb';
   canWrite(): boolean;

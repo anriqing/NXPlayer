@@ -65,10 +65,28 @@ export class ScanCoordinator {
   }
 
   ensureScanned(force: boolean = false): Promise<void> {
+    return this.startRun(force, false);
+  }
+
+  // Auto-run on launch/home: builds missing baselines only. Routine
+  // incremental scans wait for an explicit pull-to-refresh instead.
+  ensureBaselineScanned(): Promise<void> {
     if (this.running !== undefined) {
       return this.running;
     }
-    const run = this.run(force);
+    const pending = this.sourceStore.list().filter((s: Source) =>
+      s.enabled && !s.baselineDone);
+    if (pending.length === 0) {
+      return Promise.resolve();
+    }
+    return this.startRun(false, true);
+  }
+
+  private startRun(force: boolean, baselineOnly: boolean): Promise<void> {
+    if (this.running !== undefined) {
+      return this.running;
+    }
+    const run = this.run(force, baselineOnly);
     this.running = run.then(() => {
       this.running = undefined;
     }).catch((err: Error) => {
@@ -103,7 +121,7 @@ export class ScanCoordinator {
     }
   }
 
-  private async run(force: boolean): Promise<void> {
+  private async run(force: boolean, baselineOnly: boolean): Promise<void> {
     const token = new ScanToken();
     this.token = token;
     if (this.playbackActive) {
@@ -119,6 +137,9 @@ export class ScanCoordinator {
           break;
         }
         const current = this.sourceStore.get(source.id) ?? source;
+        if (baselineOnly && current.baselineDone) {
+          continue;
+        }
         if (!shouldScan(current.lastScanAt, current.baselineDone, Date.now(), force)) {
           continue;
         }

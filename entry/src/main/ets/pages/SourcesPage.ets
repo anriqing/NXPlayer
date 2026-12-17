@@ -29,6 +29,7 @@ export struct SourcesPage {
   @State continueEntries: HistoryEntry[] = [];
   @State recentEntries: RecentEntry[] = [];
   @State showEdit: boolean = false;
+  @State refreshing: boolean = false;
   // Source ids that failed to connect in BrowsePage; shown as a red badge.
   @StorageLink('sourceErrors') sourceErrors: string[] = [];
   // Bumped by SettingsPage after rename/disable/delete so this page (which stays
@@ -53,7 +54,15 @@ export struct SourcesPage {
   aboutToAppear(): void {
     this.sources = AppContext.sourceStore.list();
     this.loadHome();
-    AppContext.scan.ensureScanned(false);
+    AppContext.scan.ensureBaselineScanned();
+  }
+
+  private refreshHome(): void {
+    this.refreshing = true;
+    AppContext.scan.ensureScanned(true).finally(() => {
+      this.refreshing = false;
+      this.loadHome();
+    });
   }
 
   onShown(): void {
@@ -251,7 +260,9 @@ export struct SourcesPage {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      Column() {
+      Refresh({ refreshing: $$this.refreshing }) {
+        Scroll() {
+          Column() {
         Row({ space: 8 }) {
           Text('媒体库').fontSize(Type.Display).fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary).layoutWeight(1)
@@ -352,52 +363,50 @@ export struct SourcesPage {
         if (this.sources.length === 0) {
           EmptyState({ title: '还没有来源', hint: '添加本地文件夹或 SMB 共享开始使用' })
         } else {
-          List({ space: 8 }) {
+          Column({ space: 8 }) {
             ForEach(this.sources, (source: Source) => {
-              ListItem() {
-                Row({ space: 12 }) {
-                  Image(source.type === 'local' ? $r('app.media.ic_folder') : $r('app.media.ic_server'))
-                    .width(22).height(22)
-                    .fillColor(this.colors().textSecondary).opacity(0.7)
-                  Column({ space: 2 }) {
-                    Text(source.label).fontSize(Type.Title)
-                      .fontColor(this.colors().textPrimary)
-                    Text(source.type === 'local' ? '本地目录'
-                      : `SMB ${source.smb?.host ?? ''}`)
-                      .fontSize(Type.Meta).fontColor(this.colors().textSecondary)
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                  if (!source.enabled) {
-                    Text('已禁用').fontSize(12).fontColor(this.colors().danger)
-                  }
-                  if (this.sourceErrors.includes(source.id)) {
-                    Text('连接失败').fontSize(12).fontColor(this.colors().danger)
-                  }
-                  Button('⋯')
-                    .fontSize(18)
-                    .width(Control.Row).height(Control.Row)
-                    .backgroundColor('#00000000')
-                    .fontColor(this.colors().textSecondary)
-                    .hitTestBehavior(HitTestMode.Block)
-                    .bindMenu([{
-                      value: '删除来源',
-                      action: () => {
-                        this.confirmDelete(source.id, source.label).catch((err: Error) => {
-                          console.warn(`删除来源失败: ${err.message}`);
-                        });
-                      }
-                    }])
-                    .onClick((event: ClickEvent) => {
-                      const ev = event as ClickEventWithPropagation;
-                      if (ev.stopPropagation !== undefined) {
-                        ev.stopPropagation();
-                      }
-                    })
+              Row({ space: 12 }) {
+                Image(source.type === 'local' ? $r('app.media.ic_folder') : $r('app.media.ic_server'))
+                  .width(22).height(22)
+                  .fillColor(this.colors().textSecondary).opacity(0.7)
+                Column({ space: 2 }) {
+                  Text(source.label).fontSize(Type.Title)
+                    .fontColor(this.colors().textPrimary)
+                  Text(source.type === 'local' ? '本地目录'
+                    : `SMB ${source.smb?.host ?? ''}`)
+                    .fontSize(Type.Meta).fontColor(this.colors().textSecondary)
                 }
-                .width('100%')
-                .padding(12)
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                if (!source.enabled) {
+                  Text('已禁用').fontSize(12).fontColor(this.colors().danger)
+                }
+                if (this.sourceErrors.includes(source.id)) {
+                  Text('连接失败').fontSize(12).fontColor(this.colors().danger)
+                }
+                Button('⋯')
+                  .fontSize(18)
+                  .width(Control.Row).height(Control.Row)
+                  .backgroundColor('#00000000')
+                  .fontColor(this.colors().textSecondary)
+                  .hitTestBehavior(HitTestMode.Block)
+                  .bindMenu([{
+                    value: '删除来源',
+                    action: () => {
+                      this.confirmDelete(source.id, source.label).catch((err: Error) => {
+                        console.warn(`删除来源失败: ${err.message}`);
+                      });
+                    }
+                  }])
+                  .onClick((event: ClickEvent) => {
+                    const ev = event as ClickEventWithPropagation;
+                    if (ev.stopPropagation !== undefined) {
+                      ev.stopPropagation();
+                    }
+                  })
               }
+              .width('100%')
+              .padding(12)
               .onClick(() => {
                 if (!source.enabled) {
                   this.pathStack.pushPath({ name: Routes.SETTINGS, param: source.id });
@@ -411,13 +420,22 @@ export struct SourcesPage {
               }))
             }, (source: Source) => `${source.id}|${this.isDark ? 1 : 0}`)
           }
-          .layoutWeight(1)
-          .padding({ left: 16, right: 16 })
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 16 })
         }
+          }
+          .width('100%')
+          .backgroundColor(this.colors().background)
+        }
+        .width('100%')
+        .height('100%')
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
       }
       .width('100%')
       .height('100%')
       .backgroundColor(this.colors().background)
+      .onRefreshing(() => this.refreshHome())
 
       if (this.showEdit) {
         Column() {

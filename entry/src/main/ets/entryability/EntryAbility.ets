@@ -98,8 +98,11 @@ export default class EntryAbility extends UIAbility {
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
     // Refresh the library indexes on every return to the app; the coordinator
-    // throttles per-source work and pauses while playback is active.
-    AppContext.scan.ensureScanned(false);
+    // throttles per-source work and pauses while playback is active. Skip
+    // until the user has accepted the privacy policy on the gate screen.
+    if (AppContext.settings.getPrivacyAccepted()) {
+      AppContext.scan.ensureScanned(false);
+    }
     ThemeService.apply(this.context, AppContext.settings.getThemeMode(),
       ThemeService.systemDark(this.context));
   }

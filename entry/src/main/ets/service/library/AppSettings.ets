@@ -28,6 +28,7 @@ export interface AppSettingsData {
   subtitleBottomGap: SubtitleBottomGap;
   autoLoadSubtitle: boolean;
   gestureGuideSeen: boolean;
+  privacyAccepted: boolean;
 }
 
 export interface AppSettingsInput {
@@ -50,6 +51,7 @@ export interface AppSettingsInput {
   subtitleBottomGap?: string;
   autoLoadSubtitle?: boolean;
   gestureGuideSeen?: boolean;
+  privacyAccepted?: boolean;
 }
 
 // User-tunable, app-wide settings persisted to files/settings.json. Missing
@@ -98,7 +100,8 @@ export class AppSettings {
       subtitleBackground: AppSettings.pickSubtitleBackground(input.subtitleBackground),
       subtitleBottomGap: AppSettings.pickSubtitleBottomGap(input.subtitleBottomGap),
       autoLoadSubtitle: input.autoLoadSubtitle === undefined ? true : input.autoLoadSubtitle,
-      gestureGuideSeen: input.gestureGuideSeen === true
+      gestureGuideSeen: input.gestureGuideSeen === true,
+      privacyAccepted: input.privacyAccepted === true
     };
   }
 
@@ -324,5 +327,13 @@ export class AppSettings {
 
   setGestureGuideSeen(v: boolean): void {
     this.data.gestureGuideSeen = v;
+  }
+
+  getPrivacyAccepted(): boolean {
+    return this.data.privacyAccepted;
+  }
+
+  setPrivacyAccepted(v: boolean): void {
+    this.data.privacyAccepted = v;
   }
 }

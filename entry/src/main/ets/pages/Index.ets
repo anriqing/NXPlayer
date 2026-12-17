@@ -7,12 +7,19 @@ import { HistoryPage } from './HistoryPage';
 import { SearchPage } from './SearchPage';
 import { FavoritesPage } from './FavoritesPage';
 import { GlobalSettingsPage } from './GlobalSettingsPage';
+import { PrivacyConsent } from '../components/PrivacyConsent';
+import { AppContext } from '../common/AppContext';
 import { Routes, BrowseParams, PlayerParams } from '../common/NavigationRoutes';
 
 @Entry
 @Component
 struct Index {
   @Provide('pathStack') pathStack: NavPathStack = new NavPathStack();
+  @State privacyAccepted: boolean = false;
+
+  aboutToAppear(): void {
+    this.privacyAccepted = AppContext.settings.getPrivacyAccepted();
+  }
 
   @Builder
   pageMap(name: string, param: Object) {
@@ -36,11 +43,26 @@ struct Index {
   }
 
   build() {
-    Navigation(this.pathStack) {
-      SourcesPage()
+    Column() {
+      if (this.privacyAccepted) {
+        Navigation(this.pathStack) {
+          SourcesPage()
+        }
+        .navDestination(this.pageMap)
+        .hideTitleBar(true)
+        .mode(NavigationMode.Stack)
+        .width('100%')
+        .height('100%')
+      } else {
+        PrivacyConsent({
+          onAgreed: () => {
+            this.privacyAccepted = true;
+            AppContext.scan.ensureScanned(false);
+          }
+        })
+      }
     }
-    .navDestination(this.pageMap)
-    .hideTitleBar(true)
-    .mode(NavigationMode.Stack)
+    .width('100%')
+    .height('100%')
   }
 }

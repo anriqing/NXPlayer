@@ -24,6 +24,16 @@ export default function appSettingsTest() {
       expect(d.subtitleBottomGap).assertEqual('medium');
       expect(d.autoLoadSubtitle).assertTrue();
       expect(d.gestureGuideSeen).assertFalse();
+      expect(d.privacyAccepted).assertFalse();
+    });
+
+    it('privacyConsentDefaultsFalseAndRoundTrips', 0, () => {
+      expect(AppSettings.normalize(undefined).privacyAccepted).assertFalse();
+      expect(AppSettings.normalize({ privacyAccepted: true }).privacyAccepted).assertTrue();
+      const s = new AppSettings('fake/settings.json');
+      expect(s.getPrivacyAccepted()).assertFalse();
+      s.setPrivacyAccepted(true);
+      expect(s.getPrivacyAccepted()).assertTrue();
     });
 
     it('keepsLegacyCoverSeconds', 0, () => {
@@ -115,6 +125,9 @@ export default function appSettingsTest() {
       expect(s.getSubtitleBottomGap()).assertEqual('low');
       expect(s.getAutoLoadSubtitle()).assertFalse();
       expect(s.getGestureGuideSeen()).assertTrue();
+      expect(s.getPrivacyAccepted()).assertFalse();
+      s.setPrivacyAccepted(true);
+      expect(s.getPrivacyAccepted()).assertTrue();
       s.setSubtitleFontScale('xlarge');
       s.setSubtitleBackground('black');
       s.setSubtitleBottomGap('high');

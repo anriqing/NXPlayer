@@ -41,6 +41,7 @@ import subtitleMatchTest from './SubtitleMatch.test';
 import trackMapperTest from './TrackMapper.test';
 import subtitleDecisionTest from './SubtitleDecision.test';
 import subtitleLayoutTest from './SubtitleLayout.test';
+import localPermissionPlanTest from './LocalPermissionPlan.test';
 
 export default function testsuite() {
   smokeTest();
@@ -84,6 +85,7 @@ export default function testsuite() {
   trackMapperTest();
   subtitleDecisionTest();
   subtitleLayoutTest();
+  localPermissionPlanTest();
   thumbPolicyTest();
   mediaSourceKindTest();
 }

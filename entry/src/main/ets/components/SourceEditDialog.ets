@@ -30,9 +30,9 @@ export struct SourceEditDialog {
     domain: string) => Promise<string[]> = async (server: SmbServer, user: string,
     password: string, domain: string): Promise<string[]> => [];
   onSave: (label: string, localUri: string, server: SmbServer | undefined,
-    user: string, password: string, shares: string[], domain: string) => Promise<void> =
+    user: string, password: string, shares: string[], domain: string, localMode: number) => Promise<void> =
     async (label: string, localUri: string, server: SmbServer | undefined, user: string,
-      password: string, shares: string[], domain: string): Promise<void> => {
+      password: string, shares: string[], domain: string, localMode: number): Promise<void> => {
     };
 
   private colors(): ThemeColors {
@@ -69,29 +69,33 @@ export struct SourceEditDialog {
     // Read/write is the minimum needed to browse and play. Write-delete-rename
     // modes are an optional upgrade: some ROMs reject the combined mask.
     const readWrite = fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE;
+    let grantedMode: number = readWrite;
     try {
       await fileShare.persistPermission([{ uri: uri, operationMode: readWrite }]);
     } catch (e) {
       try {
         await fileShare.persistPermission([{ uri: uri, operationMode: fileShare.OperationMode.READ_MODE }]);
+        grantedMode = fileShare.OperationMode.READ_MODE;
       } catch (readErr) {
         this.errorText = `无法获得文件夹访问权限：${(readErr as Error).message}`;
         return;
       }
     }
     try {
+      const allModes = readWrite | fileShare.OperationMode.CREATE_MODE |
+        fileShare.OperationMode.DELETE_MODE | fileShare.OperationMode.RENAME_MODE;
       await fileShare.persistPermission([{
         uri: uri,
-        operationMode: readWrite | fileShare.OperationMode.CREATE_MODE |
-          fileShare.OperationMode.DELETE_MODE | fileShare.OperationMode.RENAME_MODE
+        operationMode: allModes
       }]);
+      grantedMode = allModes;
     } catch (e) {
       // Browsing/playback still work with read/write; file management will
       // report that the folder needs re-authorization.
     }
     try {
       await this.onSave(this.label === '' ? '本地目录' : this.label, uri, undefined,
-        '', '', [], '');
+        '', '', [], '', grantedMode);
       this.show = false;
     } catch (e) {
       this.errorText = `保存本地来源失败：${(e as Error).message}`;
@@ -183,7 +187,7 @@ export struct SourceEditDialog {
     };
     try {
       await this.onSave(this.label.trim(), '', server, this.user, this.password,
-        shares, this.domain.trim());
+        shares, this.domain.trim(), 0);
     } catch (e) {
       const message = (e as Error).message;
       this.errorText = message === '' ? '连接失败，请检查地址与账号密码' : message;

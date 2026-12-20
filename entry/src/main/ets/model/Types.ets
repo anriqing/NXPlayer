@@ -13,6 +13,7 @@ export interface Source {
   type: SourceType;
   label: string;
   localRootUri?: string;
+  localMode?: number;
   smb?: SmbServer;
   enabled: boolean;
   createdAt: number;

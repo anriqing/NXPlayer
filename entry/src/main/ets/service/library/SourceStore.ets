@@ -32,11 +32,12 @@ export class SourceStore {
     return this.sources.find((s: Source) => s.id === id);
   }
 
-  async addLocal(label: string, uri: string): Promise<Source> {
+  async addLocal(label: string, uri: string, mode?: number): Promise<Source> {
     const id = await sha1Hex(`local:${uri}`);
     const existing = this.get(id);
     if (existing !== undefined) {
       existing.localRootUri = uri;
+      existing.localMode = mode;
       existing.label = label;
       existing.enabled = true;
       this.save();
@@ -47,6 +48,7 @@ export class SourceStore {
       type: 'local',
       label: label,
       localRootUri: uri,
+      localMode: mode,
       enabled: true,
       createdAt: Date.now(),
       lastScanAt: 0,

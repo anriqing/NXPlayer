@@ -189,8 +189,8 @@ export struct SourcesPage {
     this.pathStack.pushPath({ name: Routes.PLAYER, param: params });
   }
 
-  private async saveLocal(label: string, uri: string): Promise<void> {
-    const source = await AppContext.sourceStore.addLocal(label, uri);
+  private async saveLocal(label: string, uri: string, mode: number): Promise<void> {
+    const source = await AppContext.sourceStore.addLocal(label, uri, mode);
     this.sources = AppContext.sourceStore.list();
     AppContext.scan.scanSourceNow(source.id);
   }
@@ -259,7 +259,7 @@ export struct SourcesPage {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
+    Stack({ alignContent: Alignment.Top }) {
       Refresh({ refreshing: $$this.refreshing }) {
         Scroll() {
           Column() {
@@ -429,6 +429,7 @@ export struct SourcesPage {
         }
         .width('100%')
         .height('100%')
+        .align(Alignment.Top)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
       }
@@ -446,10 +447,10 @@ export struct SourcesPage {
               SmbProbe.listShares(server, user, password, domain),
             onSave: async (label: string, uri: string, server: SmbServer | undefined,
               user: string, password: string, shares: string[],
-              domain: string): Promise<void> => {
+              domain: string, localMode: number): Promise<void> => {
               if (server === undefined) {
                 try {
-                  await this.saveLocal(label, uri);
+                  await this.saveLocal(label, uri, localMode);
                 } catch (e) {
                   console.error(`SourcesPage: failed to save local source: ${e}`);
                   this.getUIContext().getPromptAction().showToast({ message: '保存失败，请重试' });

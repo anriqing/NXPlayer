@@ -3,6 +3,7 @@ import { Routes } from '../common/NavigationRoutes';
 import { Source } from '../model/Types';
 import { SmbProbe } from '../service/smb/SmbProbe';
 import { fileShare, picker } from '@kit.CoreFileKit';
+import { LocalPermission } from '../service/media/LocalPermission';
 import { common } from '@kit.AbilityKit';
 import { AppTheme, ThemeColors } from '../service/theme/AppTheme';
 import { Type, Control } from '../common/Typography';
@@ -153,11 +154,21 @@ export struct SettingsPage {
       return;
     }
     try {
-      const mode = fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE |
-        fileShare.OperationMode.CREATE_MODE | fileShare.OperationMode.DELETE_MODE |
-        fileShare.OperationMode.RENAME_MODE;
-      await fileShare.persistPermission([{ uri: uris[0], operationMode: mode }]);
-      this.getUIContext().getPromptAction().showToast({ message: '写入权限已更新' });
+      const readWrite = fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE;
+      const allModes = readWrite | fileShare.OperationMode.CREATE_MODE |
+        fileShare.OperationMode.DELETE_MODE | fileShare.OperationMode.RENAME_MODE;
+      let granted = allModes;
+      try {
+        await fileShare.persistPermission([{ uri: uris[0], operationMode: allModes }]);
+      } catch (e) {
+        await fileShare.persistPermission([{ uri: uris[0], operationMode: readWrite }]);
+        granted = readWrite;
+      }
+      source.localMode = granted;
+      AppContext.sourceStore.update(source);
+      LocalPermission.clearCache(uris[0]);
+      await LocalPermission.ensureActivated(uris[0], granted);
+      this.getUIContext().getPromptAction().showToast({ message: '目录授权已更新' });
     } catch (e) {
       this.getUIContext().getPromptAction().showToast({ message: '授权失败，请重试' });
     }

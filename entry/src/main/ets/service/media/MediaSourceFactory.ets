@@ -3,6 +3,7 @@ import { MediaSource } from './MediaSource';
 import { LocalSource } from './LocalSource';
 import { SmbSource } from './SmbSource';
 import { LocalHttpServer } from '../http/LocalHttpServer';
+import { LocalPermission } from './LocalPermission';
 import { SmbClient, SmbCredential } from '../smb/SmbClient';
 import { SmbClientFactory } from '../smb/SmbClientFactory';
 
@@ -15,6 +16,7 @@ export class MediaSourceFactory {
       return cached;
     }
     if (source.type === 'local') {
+      await LocalPermission.ensureActivated(source.localRootUri, source.localMode);
       const local = new LocalSource(source);
       MediaSourceFactory.sources.set(source.id, local);
       return local;

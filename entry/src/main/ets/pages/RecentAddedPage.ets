@@ -148,9 +148,6 @@ export struct RecentAddedPage {
   }
 
   private columns(): number {
-    if (this.windowWidth < 600) {
-      return 1;
-    }
     if (this.windowWidth < 840) {
       return 2;
     }

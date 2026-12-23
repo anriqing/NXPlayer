@@ -103,13 +103,10 @@ export struct BrowsePage {
     this.display = this.display.slice();
   }
 
-  // 1 column below 600vp, 2 through 840vp, 3 through 1200vp, 7 above. The
-  // tablet/desktop breakpoint is dense on purpose: five large tiles left a
-  // directory of folders looking mostly empty.
+  // 2 columns on phones (including portrait below 600vp), 3 through 1200vp,
+  // 7 above. The tablet/desktop breakpoint is dense on purpose: five large
+  // tiles left a directory of folders looking mostly empty.
   private columns(): string {
-    if (this.windowWidth < 600) {
-      return '1fr';
-    }
     if (this.windowWidth < 840) {
       return '1fr 1fr';
     }
